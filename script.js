@@ -500,6 +500,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (iconName === 'svg-lampada-badge') return 'svg-lampada-badge'; // special SVG icon
         if (iconName === 'svg-lampada-flat') return 'svg-lampada-flat'; // special SVG icon
         if (iconName === 'svg-lampada-check') return 'svg-lampada-check'; // special SVG icon
+        if (iconName === 'svg-seta') return 'svg-seta'; // special SVG icon
+        if (iconName === 'svg-seta-badge') return 'svg-seta-badge'; // special SVG icon
+        if (iconName === 'svg-seta-flat') return 'svg-seta-flat'; // special SVG icon
         if (iconName.startsWith('fa-')) {
             // Check if it already has a style prefix (solid, brands, regular)
             if (iconName.startsWith('fa-solid ') || iconName.startsWith('fa-brands ') || iconName.startsWith('fa-regular ') || iconName.startsWith('fa-light ') || iconName.startsWith('fa-thin ')) {
@@ -1134,6 +1137,54 @@ document.addEventListener('DOMContentLoaded', () => {
                 <rect x="32" y="72" width="36" height="5.5" rx="1.5" fill="#4DD0E1" stroke="#1A1A1A" stroke-width="4"/>
                 <rect x="32" y="78.5" width="36" height="5.5" rx="1.5" fill="#26C6DA" stroke="#1A1A1A" stroke-width="4"/>
                 <rect x="35" y="85" width="30" height="5.5" rx="2.5" fill="#00ACC1" stroke="#1A1A1A" stroke-width="4"/>
+            </svg>`;
+        }
+        // ── svg-seta ── Dupla seta (chevron) para missões de progresso/avanço
+        if (iconName === 'svg-seta') {
+            const c = color || '#FF5A3C';
+            return `<svg viewBox="0 0 100 100" width="1em" height="1em" style="font-size:inherit; filter: drop-shadow(0px 4px 10px rgba(0,0,0,0.35));">
+                <defs>
+                    <linearGradient id="setaGrad_${c.replace('#','')}" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="${c}" stop-opacity="1"/>
+                        <stop offset="100%" stop-color="${c}" stop-opacity="0.65"/>
+                    </linearGradient>
+                </defs>
+                <!-- Glow suave atrás -->
+                <ellipse cx="52" cy="52" rx="38" ry="36" fill="${c}" opacity="0.13" stroke="none"/>
+                <!-- Primeira seta (esquerda) -->
+                <path d="M 18 20 L 46 50 L 18 80" fill="none" stroke="url(#setaGrad_${c.replace('#','')})" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Segunda seta (direita) -->
+                <path d="M 42 20 L 70 50 L 42 80" fill="none" stroke="url(#setaGrad_${c.replace('#','')})" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Brilho lateral esquerdo na primeira seta -->
+                <path d="M 21 24 L 44 50 L 21 76" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+        }
+        if (iconName === 'svg-seta-badge') {
+            const c = color || '#FF5A3C';
+            return `<svg viewBox="0 0 100 100" width="1em" height="1em" style="font-size:inherit; filter: drop-shadow(0px 4px 10px rgba(0,0,0,0.4));">
+                <!-- Fundo circular colorido -->
+                <circle cx="50" cy="50" r="48" fill="${c}"/>
+                <!-- Brilho no topo -->
+                <path d="M 14 22 Q 50 10 86 22" fill="none" stroke="rgba(255,255,255,0.30)" stroke-width="4" stroke-linecap="round"/>
+                <!-- Primeira seta (esquerda) branca -->
+                <path d="M 18 22 L 44 50 L 18 78" fill="none" stroke="white" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Segunda seta (direita) branca -->
+                <path d="M 40 22 L 66 50 L 40 78" fill="none" stroke="white" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+                <!-- Brilho interno setas -->
+                <path d="M 21 26 L 42 50 L 21 74" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>`;
+        }
+        if (iconName === 'svg-seta-flat') {
+            return `<svg viewBox="0 0 100 100" width="1em" height="1em" style="font-size:inherit; filter: drop-shadow(0px 4px 8px rgba(0,0,0,0.3));">
+                <g stroke="#1A1A1A" stroke-linecap="round" stroke-linejoin="round">
+                    <!-- Primeira seta (esquerda) — estilo flat contorno grosso -->
+                    <path d="M 16 18 L 46 50 L 16 82" fill="none" stroke="#FF5A3C" stroke-width="13"/>
+                    <path d="M 16 18 L 46 50 L 16 82" fill="none" stroke="#1A1A1A" stroke-width="14.5" opacity="1" style="mix-blend-mode:normal"/>
+                    <path d="M 16 18 L 46 50 L 16 82" fill="none" stroke="#FF5A3C" stroke-width="11"/>
+                    <!-- Segunda seta (direita) -->
+                    <path d="M 42 18 L 72 50 L 42 82" fill="none" stroke="#1A1A1A" stroke-width="14.5"/>
+                    <path d="M 42 18 L 72 50 L 42 82" fill="none" stroke="#FF5A3C" stroke-width="11"/>
+                </g>
             </svg>`;
         }
         const cls = getIconClass(iconName || 'fa-gift');
