@@ -45,7 +45,9 @@ só pede a ação e mostra o resultado.
 5. **Supabase → Authentication → Providers:**
    - **Azure (Microsoft):** precisa do App Registration da TI (Fase 2).
      - Client ID e Secret do App Registration.
-     - Azure Tenant URL: `https://login.microsoftonline.com/34bf99e3-12de-4814-ab19-0d0f90fab15b/v2.0`
+     - Azure Tenant URL: `https://login.microsoftonline.com/34bf99e3-12de-4814-ab19-0d0f90fab15b`
+       (sem `/v2.0` no final: o Supabase acrescenta o caminho sozinho)
+     - Secret Value: a coluna **Valor** do segredo no Entra, não a "ID secreto"
      - No Entra, o Redirect URI do App Registration deve ser
        `https://ogahgstcjtpselzginmr.supabase.co/auth/v1/callback`.
    - **Email:** desative, porque o login é só Microsoft.
