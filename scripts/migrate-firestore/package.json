@@ -1,0 +1,22 @@
+{
+  "name": "migrate-firestore",
+  "private": true,
+  "type": "module",
+  "description": "Migração dos dados do Firestore (game-mouraleite) para o Supabase (games-mouraleite)",
+  "scripts": {
+    "export": "node export.mjs",
+    "dry-run": "node import.mjs",
+    "import": "node import.mjs --apply",
+    "test": "node test/transform.test.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.49.4",
+    "firebase-admin": "^12.7.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

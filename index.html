@@ -17,9 +17,10 @@
 
 <body>
     <script>
-        // Auth Guard: Redirect to login if no user is found
-        if (!localStorage.getItem('moura_leite_user')) {
-            window.location.href = 'login.html';
+        // Verificação rápida: sem sessão do Supabase salva, vai direto ao login.
+        // (A validação real da sessão é feita em ml-data.js.)
+        if (!localStorage.getItem('sb-ogahgstcjtpselzginmr-auth-token')) {
+            window.location.replace('login.html');
         }
     </script>
     <div class="app-container">
@@ -425,13 +426,10 @@
 
                     <div class="admin-actions-card glass-card" style="margin-top: 20px; padding: 20px; text-align: center;">
                         <h3>🛠️ Ferramentas de Auditoria</h3>
-                        <p style="font-size: 14px; color: #666; margin-bottom: 15px;">Use estas ferramentas se os ML Coins dos colaboradores estiverem incorretos ou o histórico tiver entradas duplicadas.</p>
+                        <p style="font-size: 14px; color: #666; margin-bottom: 15px;">Confere o saldo de cada colaborador com a soma do extrato e mostra as divergências antes de corrigir.</p>
                         <div style="display: flex; gap: 12px; justify-content: center; flex-wrap: wrap;">
                             <button onclick="reconcileAllUsersPoints()" class="btn-buy" style="background: #e67e22; padding: 12px 24px;">
-                                <i class="fa-solid fa-sync"></i> Recalcular e Corrigir Pontos de Todos
-                            </button>
-                            <button onclick="cleanDuplicateHistory()" class="btn-buy" style="background: #6a1b9a; padding: 12px 24px;">
-                                <i class="fa-solid fa-broom"></i> Limpar Duplicatas do Histórico
+                                <i class="fa-solid fa-sync"></i> Conferir e Corrigir Saldos
                             </button>
                         </div>
                     </div>
@@ -707,12 +705,12 @@
     <input type="file" id="reuniao-photo-input" accept="image/*" class="hidden">
     <input type="file" id="games-photo-input" accept="image/*" class="hidden">
     
-    <!-- Firebase SDK (Compat) -->
-    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
-    <script src="firebase-config.js"></script>
-    
-    <script src="script.js?v=1.0.6"></script>
+    <!-- Supabase (dados e login) -->
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
+    <script src="supabase-client.js?v=2.0.0"></script>
+    <script src="ml-data.js?v=2.0.0"></script>
+
+    <script src="script.js?v=2.0.0"></script>
     <!-- Ranks Info Modal -->
     <div id="ranks-modal" class="modal hidden">
         <div class="modal-content">

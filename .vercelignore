@@ -1,0 +1,9 @@
+# Só o site estático vai para a Vercel. Todo o resto fica de fora.
+/*
+!index.html
+!login.html
+!script.js
+!ml-data.js
+!supabase-client.js
+!style.css
+!vercel.json
