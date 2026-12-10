@@ -1128,9 +1128,12 @@ const ML = window.ML;
         questsGrid.querySelectorAll('.custom-quest-card').forEach(card => card.remove());
 
         const missions = getMissionData();
+        const loadingMsg = document.getElementById('quests-loading');
         if (missions.length === 0) {
+            if (loadingMsg) loadingMsg.textContent = 'Nenhuma missão disponível no momento.';
             return;
         }
+        if (loadingMsg) loadingMsg.remove();
 
         const multiplier = getCurrentMultiplier();
         questsGrid.insertAdjacentHTML('beforeend', missions
