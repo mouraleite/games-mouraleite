@@ -65,7 +65,8 @@ check('RLS: não altera pontos direto', !!err, 'update passou');
 err = null; try { await q(`insert into transactions(user_id,kind,description,amount) values ('${aliceP}','legacy','x',999)`); } catch (e) { err = e.message; }
 check('RLS: não insere transação direto', !!err, 'insert passou');
 check('RLS: só vê o próprio perfil', (await one(`select count(*)::int from profiles`)) === 1);
-check('get_ranking sem admin', (await one(`select count(*)::int from get_ranking()`)) === 2);
+// Desde a migração 007 os administradores também jogam e aparecem no ranking.
+check('get_ranking inclui admin (só exclui desativados)', (await one(`select count(*)::int from get_ranking()`)) === 3);
 r = (await rpc(`select admin_reset_cooldown('${aliceP}','sys_checkin') r`).catch(e => ({ r: { err: e.message } }))).r;
 check('admin RPC bloqueada p/ não-admin', !!r.err, JSON.stringify(r));
 r = (await rpc(`select redeem_prize('prize_caderno') r`)).r; check('sem saldo', r.code === 'insufficient_funds', JSON.stringify(r));

@@ -7,7 +7,7 @@
     <title>Portal de Gamificação | Moura Leite Loteamentos</title>
     <meta name="description"
         content="Plataforma de gamificação e produtividade da Moura Leite Loteamentos de Botucatu.">
-    <link rel="stylesheet" href="style.css?v=1.0.2">
+    <link rel="stylesheet" href="style.css?v=2.1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
@@ -71,6 +71,10 @@
                     <i class="fa-solid fa-gift"></i>
                     <span>Cadastrar Prêmios</span>
                 </a>
+                <a href="#" class="nav-item hidden" id="view-toggle-btn" title="Alterna entre a visão de administrador e a de usuário">
+                    <i class="fa-solid fa-user"></i>
+                    <span>Ver como usuário</span>
+                </a>
                 <a href="#" class="nav-item" id="logout-btn">
                     <i class="fa-solid fa-right-from-bracket"></i>
                     <span>Sair</span>
@@ -97,6 +101,7 @@
                     <input type="text" placeholder="Buscar missões, colegas...">
                 </div>
                 <div class="user-stats-top">
+                    <span class="view-mode-badge hidden" id="view-mode-badge"></span>
                     <div class="stat-pill moura-coins-pill">
                         <svg class="moura-coins-logo" viewBox="0 0 100 100" width="24" height="24">
                             <!-- Sol laranja -->
@@ -710,7 +715,7 @@
     <script src="supabase-client.js?v=2.0.0"></script>
     <script src="ml-data.js?v=2.0.0"></script>
 
-    <script src="script.js?v=2.0.0"></script>
+    <script src="script.js?v=2.1.0"></script>
     <!-- Ranks Info Modal -->
     <div id="ranks-modal" class="modal hidden">
         <div class="modal-content">

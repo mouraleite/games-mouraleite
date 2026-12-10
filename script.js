@@ -114,7 +114,29 @@ const ML = window.ML;
     const currentWeek = getWeekNumber(now);
 
     // Perfil de administrador vem do banco (profiles.is_admin), não do e-mail.
-    const isAdmin = !!storedUser.isAdmin;
+    // Quem é admin escolhe entre duas visões: "administrador" (gestão, extrato
+    // de todos, editar missões) e "usuário" (o portal igual ao de qualquer
+    // colaborador). A escolha fica salva neste navegador.
+    const isRealAdmin = !!storedUser.isAdmin;
+    const VIEW_KEY = 'ml_view_mode';
+    const isAdmin = isRealAdmin && localStorage.getItem(VIEW_KEY) !== 'user';
+    const viewToggle = document.getElementById('view-toggle-btn');
+    if (isRealAdmin && viewToggle) {
+        viewToggle.classList.remove('hidden');
+        viewToggle.querySelector('span').textContent = isAdmin ? 'Ver como usuário' : 'Ver como administrador';
+        viewToggle.querySelector('i').className = isAdmin ? 'fa-solid fa-user' : 'fa-solid fa-user-shield';
+        viewToggle.addEventListener('click', (e) => {
+            e.preventDefault();
+            localStorage.setItem(VIEW_KEY, isAdmin ? 'user' : 'admin');
+            window.location.href = 'index.html';
+        });
+    }
+    const viewBadge = document.getElementById('view-mode-badge');
+    if (isRealAdmin && viewBadge) {
+        viewBadge.textContent = isAdmin ? 'Visão: administrador' : 'Visão: usuário';
+        viewBadge.classList.toggle('is-user', !isAdmin);
+        viewBadge.classList.remove('hidden');
+    }
     const adminMenuItem = document.getElementById('admin-menu-item');
     const adminMissionsMenuItem = document.getElementById('admin-missions-menu-item');
     const adminPrizesMenuItem = document.getElementById('admin-prizes-menu-item');
@@ -2049,7 +2071,7 @@ const ML = window.ML;
         
         // Filter out admins/inactive and sort by points
         const sortedUsers = allUsers
-            .filter(u => !u.isAdmin && !u.disabled)
+            .filter(u => !u.disabled)
             .sort((a, b) => b.points - a.points);
 
         if (sortedUsers.length === 0) {
@@ -2384,7 +2406,7 @@ const ML = window.ML;
         const container = select ? select.parentElement : null;
         if (!select || !container) return;
 
-        const isAdmin = !!storedUser.isAdmin;
+        // isAdmin: visão atual (definida no início)
         if (!isAdmin) {
             container.classList.add('hidden');
             return;
@@ -2397,7 +2419,7 @@ const ML = window.ML;
 
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         const sortedUsers = allUsers
-            .filter(u => !u.isAdmin)
+            .filter(u => u.email)
             .sort((a, b) => (a.username || '').localeCompare(b.username || ''));
 
         sortedUsers.forEach(u => {
@@ -2439,7 +2461,7 @@ const ML = window.ML;
         
         const historyBody = document.querySelector('#historico-page .history-table tbody');
         const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-        const isAdmin = !!storedUser.isAdmin;
+        // isAdmin: visão atual (definida no início)
         
         fullHistoryData = [];
 
@@ -2657,7 +2679,7 @@ const ML = window.ML;
             // Re-render table with new filter (fullHistoryData already loaded)
             const historyBody   = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal  = !!storedUser.isAdmin;
+            const isAdminLocal  = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
@@ -2669,7 +2691,7 @@ const ML = window.ML;
             currentHistoryPage = 1;
             const historyBody = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal = !!storedUser.isAdmin;
+            const isAdminLocal = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
@@ -2681,7 +2703,7 @@ const ML = window.ML;
             currentHistoryPage = 1;
             const historyBody = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal = !!storedUser.isAdmin;
+            const isAdminLocal = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
@@ -2726,7 +2748,7 @@ const ML = window.ML;
 
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         const sortedUsers = allUsers
-            .filter(u => !u.isAdmin)
+            .filter(u => !u.disabled)
             .sort((a, b) => b.points - a.points);
 
         fullRankingBody.innerHTML = sortedUsers.map((user, index) => {
@@ -3267,7 +3289,7 @@ const ML = window.ML;
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         
         const sortedUsers = allUsers
-            .filter(u => !u.isAdmin && u.email !== storedUser.email && !u.disabled)
+            .filter(u => u.email !== storedUser.email && !u.disabled)
             .sort((a, b) => (a.username || '').localeCompare(b.username || ''));
             
         userSelect.innerHTML = '<option value="" disabled selected>Selecione o colega...</option>';
