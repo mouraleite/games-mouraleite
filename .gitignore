@@ -1,0 +1,20 @@
+# Dependências
+node_modules/
+
+# Migração do Firestore: chave de serviço, dados exportados e relatórios
+# (contêm dados pessoais e, no Firestore antigo, senhas e CPF)
+scripts/migrate-firestore/data/
+scripts/migrate-firestore/report/
+*service-account*.json
+*-firebase-adminsdk-*.json
+.env
+.env.*
+
+# Cópias locais de trabalho e arquivos de demonstração que não fazem parte do site
+_backup_local_*/
+*-demo.html
+*-examples.html
+*.doc
+
+# Vercel
+.vercel

@@ -9,126 +9,24 @@ window.addEventListener('error', (event) => {
     });
 });
 
-// Check for Firebase availability
-console.log('Checking Firebase dependencies...');
-const firebaseAvailable = typeof window.firebase !== 'undefined';
-const dbAvailable = typeof window.db !== 'undefined';
-const dbInstance = dbAvailable ? window.db : null;
-const db = dbAvailable ? window.db : null;
-if (!firebaseAvailable) {
-    console.error('Firebase SDK not loaded - check CDN connection');
-}
-if (!dbAvailable) {
-    console.warn('Firestore db is not available. The app will run in local-only mode.');
-}
+// Dados vêm do Supabase via ml-data.js (window.ML). O script só começa depois
+// que os dados iniciais foram carregados (window.mlReady).
+const ML = window.ML;
 
-document.addEventListener('DOMContentLoaded', () => {
-    console.log('Script iniciando...', {
-        docReady: document.readyState,
-        location: window.location.href,
-        hasFirebase: firebaseAvailable,
-        hasDb: dbAvailable
-    });
-    // Global Master Reset (One-time for all users)
-    if (!localStorage.getItem('moura_leite_master_reset_v2')) {
-        let allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-        
-        // Ensure Admin exists in the global list
-        if (!allUsers.find(u => u.email === 'admin@mouraleite.com.br')) {
-            allUsers.push({
-                username: 'ADMIN',
-                email: 'admin@mouraleite.com.br',
-                points: 1500,
-                dept: 'Tecnologia',
-                rank: 'Consultor Ouro',
-                password: 'admin'
-            });
-        }
+(window.mlReady || Promise.resolve()).then(() => {
+    // Horário: as regras de período/cooldown são aplicadas no servidor.
+    // Aqui o relógio local só é usado para exibição.
+    const getServerTime = () => Date.now();
 
-        allUsers.forEach(user => {
-            if (user.email !== 'admin@mouraleite.com.br') {
-                user.points = 0;
-                user.history = [];
-                user.lastCheckIn = null;
-                user.lastLunchWeek = null;
-                user.lastReuniaoWeek = null;
-                user.lastGamesWeek = null;
-                user.lastLinkedInMonth = null;
-                user.lastVivaEngageMonth = null;
-                user.lunchCount = 0;
-                user.linkedInCount = 0;
-                user.vivaEngageCount = 0;
-                user.streak = 1;
-                user.visitCount = 1;
-            }
-        });
-        localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-        localStorage.setItem('moura_leite_global_history', JSON.stringify([]));
-        
-        // Update current session if not admin
-        let sessionUser = JSON.parse(localStorage.getItem('moura_leite_user'));
-        if (sessionUser && sessionUser.email !== 'admin@mouraleite.com.br') {
-            sessionUser.points = 0;
-            sessionUser.history = [];
-            sessionUser.lastCheckIn = null;
-            sessionUser.lastLunchWeek = null;
-            sessionUser.lastReuniaoWeek = null;
-            sessionUser.lastGamesWeek = null;
-            sessionUser.lastLinkedInMonth = null;
-            sessionUser.lastVivaEngageMonth = null;
-            sessionUser.lunchCount = 0;
-            sessionUser.linkedInCount = 0;
-            sessionUser.vivaEngageCount = 0;
-            localStorage.setItem('moura_leite_user', JSON.stringify(sessionUser));
-        }
-        
-        localStorage.setItem('moura_leite_master_reset_v2', 'true');
-        window.location.reload();
-    }
+    // Tentativas de missão agora são registradas pelo próprio servidor.
+    const logMissionAttempt = () => {};
 
-    // Server Time Validation (Anti-cheat: prevent Windows date manipulation)
-    let serverTimeOffset = 0;
-    let serverTimeLastSync = Date.now();
-
-    const syncServerTime = async () => {
-        // Obsolete: Relying on Date.now()
-        serverTimeOffset = 0;
-        serverTimeLastSync = Date.now();
+    // Mostra mensagem de erro/regra retornada pelas funções do banco.
+    const rpcFail = (res, fallback) => {
+        alert((res && res.message) || fallback || 'Não foi possível concluir a operação.');
     };
 
-    const getServerTime = () => {
-        return Date.now();
-    };
-
-    const logMissionAttempt = async (userId, missionId, missionName, success, timestamp) => {
-        if (!dbAvailable) {
-            console.warn('Skipping mission log because Firestore is unavailable.');
-            return;
-        }
-
-        try {
-            const logsRef = db.collection('mission_logs').doc();
-            await logsRef.set({
-                userId,
-                missionId,
-                missionName,
-                success,
-                clientTime: new Date(timestamp),
-                serverTime: firebase.firestore.FieldValue.serverTimestamp(),
-                userAgent: navigator.userAgent
-            });
-        } catch (e) {
-            console.error('Error logging mission attempt:', e);
-        }
-    };
-
-    // Initial sync on page load
-    syncServerTime();
-
-    // Resync every 10 minutes
-    setInterval(syncServerTime, 600000);
-
-    // Load User Data from LocalStorage (Current Session)
+    // Load User Data (preenchido pelo ml-data.js a partir do Supabase)
     const storedUser = JSON.parse(localStorage.getItem('moura_leite_user')) || {
         username: 'Novo Colaborador',
         points: 0,
@@ -136,43 +34,12 @@ document.addEventListener('DOMContentLoaded', () => {
         dept: 'Moura Leite'
     };
 
-    // Firebase Real-time Synchronization for Global Users
-    if (dbAvailable) {
-        db.collection("users").onSnapshot((snapshot) => {
-            const usersArray = [];
-            snapshot.forEach((doc) => {
-                // BUG FIX: Use document ID as fallback for the 'email' field.
-                // If a user document was saved without the 'email' field inside it,
-                // the find() below would fail to locate them, breaking point sync.
-                const data = doc.data();
-                if (!data.email) data.email = doc.id;
-                usersArray.push(data);
-            });
-            
-            // Strip large base64 photos to prevent localStorage quota issues from legacy data
-            const cleanUsersArray = usersArray.map(u => {
-                const cleanU = { ...u };
-                if (cleanU.history && Array.isArray(cleanU.history)) {
-                    cleanU.history = cleanU.history.map(tx => {
-                        if (tx.photo && typeof tx.photo === 'string' && tx.photo.length > 500) {
-                            return { ...tx, photo: '[EVIDENCIA_SALVA]', hasPhoto: true };
-                        }
-                        return tx;
-                    });
-                }
-                return cleanU;
-            });
-
-            // Update local global list
-            try {
-                localStorage.setItem('moura_leite_all_users', JSON.stringify(cleanUsersArray));
-            } catch (storageErr) {
-                console.warn('Não foi possível salvar all_users no localStorage (limite excedido?).', storageErr);
-            }
-
-            // FIREBASE É A FONTE DA VERDADE: Sempre sincroniza dados do servidor para o local
+    // Sincronização com o servidor: a cada atualização (ação do usuário ou
+    // evento em tempo real) o ml-data.js recarrega os dados e chama este callback.
+    ML.onChange(({ me }) => {
+            // O SERVIDOR É A FONTE DA VERDADE: sincroniza dados do servidor para o local
             if (storedUser && storedUser.email) {
-                const currentUserInDb = usersArray.find(u => u.email === storedUser.email);
+                const currentUserInDb = me;
                 if (currentUserInDb) {
                     let needsUpdate = false;
                     
@@ -186,11 +53,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     
                     // CRITICAL FIX: Sync all completion flags, history, and profile data so local state matches server
                     Object.keys(currentUserInDb).forEach(key => {
-                        // BUG FIX: Exclude 'rank' from Firebase sync.
-                        // The rank is always recalculated locally from spent points in updateUIWithUser().
-                        // Syncing it from Firebase caused stale/wrong ranks (e.g., showing 'Platina'
-                        // for a user just reaching 'Bronze') and broke the level-up social wall detection.
-                        if (key.startsWith('last') || key === 'history' || key.endsWith('Count') || key === 'streak' || ['username', 'dept', 'diretoria', 'disabled'].includes(key)) {
+                        // Nível, gasto e boost agora vêm do servidor (fonte da verdade).
+                        if (key.startsWith('last') || key === 'history' || key.endsWith('Count') || key === 'streak' || ['username', 'dept', 'diretoria', 'disabled', 'boostActiveUntil', 'coinsSpent', 'rank', 'isAdmin'].includes(key)) {
                             // Only update if stringified values differ to avoid deep comparison complexity
                             if (JSON.stringify(storedUser[key]) !== JSON.stringify(currentUserInDb[key])) {
                                 storedUser[key] = currentUserInDb[key];
@@ -225,10 +89,15 @@ document.addEventListener('DOMContentLoaded', () => {
             // Re-render UI components that depend on global data
             if (typeof updateRanking === 'function') updateRanking();
             if (typeof renderAdminUsers === 'function') renderAdminUsers();
-        });
-    } else {
-        console.warn('Skipping Firestore user sync because db is unavailable.');
-    }
+            if (typeof renderCustomMissions === 'function') renderCustomMissions();
+            if (typeof renderAdminMissionsList === 'function') renderAdminMissionsList();
+            if (typeof renderCustomPrizes === 'function') renderCustomPrizes();
+            if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
+            if (typeof initBoostUI === 'function') initBoostUI();
+            if (typeof updateCheckinUI === 'function') updateCheckinUI();
+            const historyPage = document.getElementById('historico-page');
+            if (historyPage && !historyPage.classList.contains('hidden') && typeof renderHistory === 'function') renderHistory();
+    });
 
     // Visit Tracking & Date Helpers (Now using server-synced time)
     const now = new Date(getServerTime());
@@ -244,32 +113,30 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const currentWeek = getWeekNumber(now);
 
-    // Migration/Reset Fix: Force Alex to 0 if he has legacy points (One-time)
-    if (storedUser.email === 'alex.landuci@mouraleite.com.br' && !storedUser.legacyReset) {
-        storedUser.username = 'Alexsanderson Landuci'; // Force correct name
-        storedUser.dept = 'RH';
-        storedUser.diretoria = 'Financeira';
-        if (storedUser.points === 2450 || storedUser.points === 800) {
-            storedUser.points = 0;
-            // Sync with global list
-            const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-            const idx = allUsers.findIndex(u => u.email === storedUser.email);
-            if (idx !== -1) {
-                allUsers[idx].username = 'Alexsanderson Landuci';
-                allUsers[idx].points = 0;
-                localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-            }
-        }
-        storedUser.legacyReset = true;
-        localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
+    // Perfil de administrador vem do banco (profiles.is_admin), não do e-mail.
+    // Quem é admin escolhe entre duas visões: "administrador" (gestão, extrato
+    // de todos, editar missões) e "usuário" (o portal igual ao de qualquer
+    // colaborador). A escolha fica salva neste navegador.
+    const isRealAdmin = !!storedUser.isAdmin;
+    const VIEW_KEY = 'ml_view_mode';
+    const isAdmin = isRealAdmin && localStorage.getItem(VIEW_KEY) !== 'user';
+    const viewToggle = document.getElementById('view-toggle-btn');
+    if (isRealAdmin && viewToggle) {
+        viewToggle.classList.remove('hidden');
+        viewToggle.querySelector('span').textContent = isAdmin ? 'Ver como usuário' : 'Ver como administrador';
+        viewToggle.querySelector('i').className = isAdmin ? 'fa-solid fa-user' : 'fa-solid fa-user-shield';
+        viewToggle.addEventListener('click', (e) => {
+            e.preventDefault();
+            localStorage.setItem(VIEW_KEY, isAdmin ? 'user' : 'admin');
+            window.location.href = 'index.html';
+        });
     }
-
-    // Force Admin name
-    if (storedUser.email === 'admin@mouraleite.com.br') {
-        storedUser.username = 'ADMIN';
+    const viewBadge = document.getElementById('view-mode-badge');
+    if (isRealAdmin && viewBadge) {
+        viewBadge.textContent = isAdmin ? 'Visão: administrador' : 'Visão: usuário';
+        viewBadge.classList.toggle('is-user', !isAdmin);
+        viewBadge.classList.remove('hidden');
     }
-
-    const isAdmin = storedUser.email === 'admin@mouraleite.com.br';
     const adminMenuItem = document.getElementById('admin-menu-item');
     const adminMissionsMenuItem = document.getElementById('admin-missions-menu-item');
     const adminPrizesMenuItem = document.getElementById('admin-prizes-menu-item');
@@ -306,9 +173,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div style="display:flex; gap:5px; flex-wrap:wrap;">
                             <button onclick="viewUserHistory('${user.email}', '${user.username}')" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#006837;">📋 Histórico</button>
                             <button onclick="editUser('${user.email}')" class="btn-buy" style="padding:4px 8px; font-size:10px;">Editar</button>
-                            <button onclick="resetUserPassword('${user.email}')" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#f39c12;">Resetar Senha</button>
+                            ${user.email !== storedUser.email ? `
                             <button onclick="toggleUserStatus('${user.email}')" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#666;">${user.disabled ? 'Ativar' : 'Desativar'}</button>
-                            ${user.email !== 'admin@mouraleite.com.br' ? `
+                            <button onclick="toggleUserAdmin('${user.email}')" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#00695c;">${user.isAdmin ? 'Remover admin' : 'Tornar admin'}</button>` : ''}
+                            ${!user.isAdmin ? `
                             <button onclick="(function(){ var m=prompt('ID da missão para resetar o cooldown:\\n\\nsys_lunch = Café de Integração\\nsys_reuniao = Reunião de Integração\\nsys_jogos = Dinâmica de Jogos\\nsys_checkin = Check-in Diário\\nsys_embaixador = Embaixador Digital\\nsys_vivaengage = Viva Engage\\n\\n(ou o ID de uma missão personalizada)'); if(m && m.trim()) adminResetMission('${user.email}', m.trim()); })()" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#1976d2;">Resetar Missão</button>
                             <button onclick="deleteUser('${user.email}')" class="btn-buy" style="padding:4px 8px; font-size:10px; background:#d32f2f;">Excluir</button>` : ''}
                         </div>
@@ -400,19 +268,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
         title.textContent = `📋 Histórico de Pontos — ${username}`;
         subtitle.textContent = email;
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:#999;"><i class="fa-solid fa-spinner fa-spin"></i> Carregando dados do Firebase...</td></tr>';
+        body.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:#999;"><i class="fa-solid fa-spinner fa-spin"></i> Carregando dados do servidor...</td></tr>';
         summary.innerHTML = '';
         modal.classList.remove('hidden');
 
         try {
-            const doc = await db.collection('users').doc(email).get({ source: 'server' });
-            if (!doc.exists) {
-                body.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:2rem;color:#f44336;">Usuário não encontrado no Firebase.</td></tr>';
-                return;
-            }
-
-            const userData = doc.data();
-            const history = userData.history || [];
+            await ML.refresh();
+            const history = await ML.fetchUserHistory(email);
 
             // Sort newest first and store for filtering
             const sorted = [...history].sort((a, b) => (b.serverTime || 0) - (a.serverTime || 0));
@@ -1206,36 +1068,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    const missionsCollection = dbAvailable && dbInstance ? dbInstance.collection('custom_missions') : null;
-    let sharedMissionCache = [];
+    // Missões: carregadas do Supabase pelo ml-data.js (localStorage) e
+    // atualizadas em tempo real via ML.onChange.
+    const getMissionData = () => JSON.parse(localStorage.getItem('moura_leite_missions')) || [];
 
-    const getMissionData = () => {
-        const localMissions = JSON.parse(localStorage.getItem('moura_leite_missions')) || [];
-        if (dbAvailable) {
-            return sharedMissionCache.length ? sharedMissionCache : localMissions;
-        }
-        return localMissions;
-    };
-
-    const subscribeSharedMissions = () => {
-        if (!dbAvailable || !missionsCollection) {
-            console.warn('Skipping shared missions subscription because Firestore is unavailable.');
-            return;
-        }
-
-        missionsCollection.orderBy('createdAt', 'asc').onSnapshot((snapshot) => {
-            sharedMissionCache = [];
-            snapshot.forEach((doc) => {
-                sharedMissionCache.push(doc.data());
-            });
-            localStorage.setItem('moura_leite_missions', JSON.stringify(sharedMissionCache));
-            renderCustomMissions();
-            if (typeof renderAdminMissionsList === 'function') renderAdminMissionsList();
-            console.log('Shared missions synced from Firestore:', sharedMissionCache.length);
-        }, (error) => {
-            console.error('Error syncing shared missions:', error);
-        });
-    };
+    const subscribeSharedMissions = () => {};
 
     // Register mission form listener once
     const registerMissionFormListener = () => {
@@ -1279,46 +1116,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
     
-    const seedDefaultMissions = () => {
-        const SEED_VERSION = 'moura_leite_seeded_v2';
-        if (!localStorage.getItem(SEED_VERSION)) {
-            const defaults = [
-                { id: 'sys_checkin', name: 'Check-in Diário', frequency: 'daily', points: 1, validationType: 'button', active: true, surprise: false, description: 'Garanta seu ponto diário apenas acessando o portal.', icon: 'fa-calendar-check', color: '#1976d2', createdAt: new Date().toISOString() },
-                { id: 'sys_lunch', name: 'Integração entre Times', frequency: 'weekly', points: 5, validationType: 'photo', active: true, surprise: false, description: 'Almoço com você + 2 pessoas de departamentos diferentes.', icon: 'fa-people-arrows', color: '#f57c00', createdAt: new Date().toISOString() },
-                { id: 'sys_reuniao', name: 'Reunião de Integração', frequency: 'weekly', points: 8, validationType: 'photo', active: true, surprise: false, description: 'Participe de um encontro com colegas de outro setor.', icon: 'fa-handshake', color: '#4caf50', createdAt: new Date().toISOString() },
-                { id: 'sys_embaixador', name: 'Embaixador Digital', frequency: 'monthly', points: 15, validationType: 'link', active: true, surprise: false, description: 'Compartilhe o novo lançamento da Moura Leite no seu LinkedIn pessoal.', icon: 'fa-brands fa-linkedin', color: '#0077b5', createdAt: new Date().toISOString() },
-                { id: 'sys_vivaengage', name: 'Engajamento Viva Engage', frequency: 'monthly', points: 12, validationType: 'link', active: true, surprise: false, description: 'Faça uma postagem no Viva Engage da empresa.', icon: 'fa-share-nodes', color: '#7b2cbf', createdAt: new Date().toISOString() },
-                { id: 'sys_jogos', name: 'Dinâmica de Jogos', frequency: 'weekly', points: 20, validationType: 'photo', active: true, surprise: false, description: 'Participe da dinâmica de interação dos nossos jogos de tabuleiro durante a semana. Procure o Alex ou a Mariana do RH para alinhar o dia e horário.', icon: 'fa-people-group', color: '#F1863B', createdAt: new Date().toISOString() }
-            ];
-            
-            let missions = JSON.parse(localStorage.getItem('moura_leite_missions')) || [];
-            defaults.forEach(d => {
-                const idx = missions.findIndex(m => m.id === d.id);
-                if (idx === -1) {
-                    missions.push(d);
-                } else {
-                    // Update system missions properties
-                    missions[idx] = { ...missions[idx], ...d };
-                }
-            });
-            localStorage.setItem('moura_leite_missions', JSON.stringify(missions));
-            localStorage.setItem(SEED_VERSION, 'true');
-            
-            if (dbAvailable && missionsCollection) {
-                defaults.forEach(async d => {
-                    try {
-                        const docRef = missionsCollection.doc(d.id);
-                        const docSnap = await docRef.get();
-                        if (!docSnap.exists) {
-                            await docRef.set(d, {merge: true});
-                        }
-                    } catch (e) {
-                        console.error('Error seeding mission:', e);
-                    }
-                });
-            }
-        }
-    };
+    // Missões de sistema são criadas pela migração do banco (seed).
+    const seedDefaultMissions = () => {};
 
     
     const renderCustomMissions = () => {
@@ -1329,9 +1128,12 @@ document.addEventListener('DOMContentLoaded', () => {
         questsGrid.querySelectorAll('.custom-quest-card').forEach(card => card.remove());
 
         const missions = getMissionData();
+        const loadingMsg = document.getElementById('quests-loading');
         if (missions.length === 0) {
+            if (loadingMsg) loadingMsg.textContent = 'Nenhuma missão disponível no momento.';
             return;
         }
+        if (loadingMsg) loadingMsg.remove();
 
         const multiplier = getCurrentMultiplier();
         questsGrid.insertAdjacentHTML('beforeend', missions
@@ -1573,18 +1375,8 @@ document.addEventListener('DOMContentLoaded', () => {
                             delete updatedMission[key];
                         }
                     });
-                    missions[index] = updatedMission;
-                    localStorage.setItem('moura_leite_missions', JSON.stringify(missions));
-
-                    if (dbAvailable && missionsCollection) {
-                        try {
-                            await missionsCollection.doc(editingId).set(updatedMission, { merge: true });
-                            console.log('Mission updated in Firestore:', editingId);
-                        } catch (firestoreError) {
-                            console.error('Firestore update failed:', firestoreError);
-                            alert('Missão atualizada localmente, mas não foi possível gravar no Firestore: ' + firestoreError.message);
-                        }
-                    }
+                    await ML.saveMission(updatedMission);
+                    await ML.refresh();
                     alert('Missão atualizada com sucesso!');
                 }
                 
@@ -1597,7 +1389,6 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 // Create new
                 const newMission = {
-                    id: Date.now().toString(),
                     name,
                     frequency,
                     description,
@@ -1612,20 +1403,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     createdAt: new Date().toISOString()
                 };
 
-                missions.push(newMission);
-                localStorage.setItem('moura_leite_missions', JSON.stringify(missions));
-
-                if (dbAvailable && missionsCollection) {
-                    try {
-                        await missionsCollection.doc(newMission.id).set(newMission);
-                        console.log('Mission persisted to Firestore:', newMission.id);
-                    } catch (firestoreError) {
-                        console.error('Firestore write failed:', firestoreError);
-                        alert('Missão salva localmente, mas não foi possível gravar no Firestore: ' + firestoreError.message);
-                    }
-                } else {
-                    console.warn('Firestore unavailable, mission saved only locally.');
-                }
+                await ML.saveMission(newMission);
+                await ML.refresh();
                 alert('Missão cadastrada com sucesso!');
             }
             
@@ -1646,15 +1425,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.deleteMission = async (missionId) => {
         if (!confirm('Deseja excluir esta missão permanentemente?')) return;
-        const missions = JSON.parse(localStorage.getItem('moura_leite_missions')) || [];
-        const updated = missions.filter(m => m.id !== missionId);
-        localStorage.setItem('moura_leite_missions', JSON.stringify(updated));
-        if (dbAvailable && missionsCollection) {
-            try {
-                await missionsCollection.doc(missionId).delete();
-            } catch (e) {
-                console.error('Erro ao excluir missão no Firestore:', e);
-            }
+        try {
+            await ML.deleteMission(missionId);
+            await ML.refresh();
+        } catch (e) {
+            console.error('Erro ao excluir missão:', e);
+            return alert('Erro ao excluir missão: ' + e.message);
         }
         renderCustomMissions();
         if (typeof renderAdminMissionsList === 'function') renderAdminMissionsList();
@@ -1704,76 +1480,11 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Admin Prizes Logic
-    const prizesCollection = dbAvailable && dbInstance ? dbInstance.collection('custom_prizes') : null;
-    let sharedPrizeCache = [];
-
-    const getPrizeData = () => {
-        const localPrizes = JSON.parse(localStorage.getItem('moura_leite_prizes')) || [];
-        if (dbAvailable && sharedPrizeCache.length > 0) {
-            return sharedPrizeCache;
-        }
-        return localPrizes;
-    };
-
-    const seedDefaultPrizes = () => {
-        const SEED_VERSION = 'moura_leite_prizes_seeded_v1';
-        if (!localStorage.getItem(SEED_VERSION)) {
-            const defaults = [
-                { id: 'prize_caneca', name: 'Caneca Personalizada', points: 450, icon: 'fa-mug-hot', color: '#f39c12', active: true, order: 1, createdAt: new Date().toISOString() },
-                { id: 'prize_caderno', name: 'Caderno de Anotações', points: 300, icon: 'fa-book', color: '#1976d2', active: true, order: 2, createdAt: new Date().toISOString() },
-                { id: 'prize_garrafa', name: 'Garrafa Térmica', points: 650, icon: 'fa-bottle-water', color: '#2ecc71', active: true, order: 3, createdAt: new Date().toISOString() },
-                { id: 'prize_bone', name: 'Boné Moura Leite', points: 300, icon: 'svg-cap', color: '#9b59b6', active: true, order: 4, createdAt: new Date().toISOString() },
-                { id: 'prize_oculos', name: 'Óculos de Sol', points: 450, icon: 'fa-glasses', color: '#e74c3c', active: true, order: 5, createdAt: new Date().toISOString() }
-            ];
-            
-            let prizes = JSON.parse(localStorage.getItem('moura_leite_prizes')) || [];
-            defaults.forEach(d => {
-                const idx = prizes.findIndex(p => p.id === d.id);
-                if (idx === -1) {
-                    prizes.push(d);
-                }
-            });
-            localStorage.setItem('moura_leite_prizes', JSON.stringify(prizes));
-            localStorage.setItem(SEED_VERSION, 'true');
-            
-            if (dbAvailable && prizesCollection) {
-                defaults.forEach(async d => {
-                    try {
-                        const docRef = prizesCollection.doc(d.id);
-                        const docSnap = await docRef.get();
-                        if (!docSnap.exists) {
-                            await docRef.set(d, {merge: true});
-                        }
-                    } catch (e) {
-                        console.warn('Error seeding prize:', e);
-                    }
-                });
-            }
-        }
-    };
-
-    const subscribeSharedPrizes = () => {
-        if (!dbAvailable || !prizesCollection) return;
-        prizesCollection.orderBy('createdAt', 'asc').onSnapshot({ includeMetadataChanges: true }, (snapshot) => {
-            // Skip events triggered by local writes (e.g. our own stock decrement transaction)
-            // to avoid reverting optimistic UI updates before Firestore confirms
-            if (snapshot.metadata.hasPendingWrites) return;
-
-            if (!snapshot.empty) {
-                sharedPrizeCache = [];
-                snapshot.forEach((doc) => {
-                    sharedPrizeCache.push(doc.data());
-                });
-                localStorage.setItem('moura_leite_prizes', JSON.stringify(sharedPrizeCache));
-            }
-            renderCustomPrizes();
-            if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
-        }, (error) => {
-            console.error('Error syncing shared prizes:', error);
-            renderCustomPrizes();
-            if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
-        });
-    };
+    // Prêmios: carregados do Supabase pelo ml-data.js (localStorage) e
+    // atualizados em tempo real via ML.onChange. Prêmios padrão vêm do seed do banco.
+    const getPrizeData = () => JSON.parse(localStorage.getItem('moura_leite_prizes')) || [];
+    const seedDefaultPrizes = () => {};
+    const subscribeSharedPrizes = () => {};
 
     const registerPrizeFormListener = () => {
         const form = document.getElementById('prize-form');
@@ -1853,8 +1564,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? `<div class="prize-discount-badge quest-discount-badge--${dt}"><span class="discount-emoji">${discountConfig[dt].emoji}</span><span>${discountConfig[dt].label}</span></div>`
                 : '';
 
-            const isBase64 = prize.image && prize.image.startsWith('data:image');
-            const imgHTML = isBase64 
+            const hasImage = !!prize.image;
+            const imgHTML = hasImage
                 ? `<div class="item-img"><img src="${prize.image}" style="max-width: 90%; max-height: 120px; object-fit: contain; border-radius: 8px;"></div>`
                 : `<div class="item-img">${getIconHTML(prize.icon || 'fa-gift', prize.color || '#006837')}</div>`;
             
@@ -2015,31 +1726,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         delete updated.image;
                     }
 
-                    const hadImage = !!prizes[index].image;
-                    const hadIcon = !!prizes[index].icon;
-
-                    // remove undefined
-                    Object.keys(updated).forEach(key => updated[key] === undefined && delete updated[key]);
-
-                    prizes[index] = updated;
-                    localStorage.setItem('moura_leite_prizes', JSON.stringify(prizes));
-                    
-                    renderCustomPrizes();
-                    if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
-
-                    if (dbAvailable && prizesCollection) {
-                        try {
-                            const dbUpdate = { ...updated };
-                            if (icon && hadImage) {
-                                dbUpdate.image = firebase.firestore.FieldValue.delete();
-                            } else if (imageB64 && hadIcon) {
-                                dbUpdate.icon = firebase.firestore.FieldValue.delete();
-                            }
-                            await prizesCollection.doc(editingId).set(dbUpdate, { merge: true });
-                        } catch (e) {
-                            console.warn("Firestore error, mas salvo localmente:", e);
-                        }
-                    }
+                    await ML.savePrize(updated);
+                    await ML.refresh();
                     alert('Prêmio atualizado com sucesso!');
                 }
                 delete form.dataset.editingId;
@@ -2048,24 +1736,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const cancelBtn = document.getElementById('cancel-edit-prize-btn');
                 if (cancelBtn) cancelBtn.classList.add('hidden');
             } else {
-                const newPrize = {
-                    id: Date.now().toString(),
-                    ...prizeObj,
-                    createdAt: new Date().toISOString()
-                };
-                prizes.push(newPrize);
-                localStorage.setItem('moura_leite_prizes', JSON.stringify(prizes));
-                
-                renderCustomPrizes();
-                if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
-
-                if (dbAvailable && prizesCollection) {
-                    try {
-                        await prizesCollection.doc(newPrize.id).set(newPrize);
-                    } catch (e) {
-                        console.warn("Firestore error, mas salvo localmente:", e);
-                    }
-                }
+                await ML.savePrize({ ...prizeObj });
+                await ML.refresh();
                 alert('Prêmio cadastrado com sucesso!');
             }
 
@@ -2087,11 +1759,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
     window.deletePrize = async (prizeId) => {
         if (!confirm('Deseja excluir este prêmio permanentemente?')) return;
-        const prizes = JSON.parse(localStorage.getItem('moura_leite_prizes')) || [];
-        const updated = prizes.filter(p => p.id !== prizeId);
-        localStorage.setItem('moura_leite_prizes', JSON.stringify(updated));
-        if (dbAvailable && prizesCollection) {
-            try { await prizesCollection.doc(prizeId).delete(); } catch(e){}
+        try {
+            await ML.deletePrize(prizeId);
+            await ML.refresh();
+        } catch (e) {
+            console.error('Erro ao excluir prêmio:', e);
+            return alert('Erro ao excluir prêmio: ' + e.message);
         }
         renderCustomPrizes();
         if (typeof renderAdminPrizesList === 'function') renderAdminPrizesList();
@@ -2138,108 +1811,36 @@ document.addEventListener('DOMContentLoaded', () => {
         window.scrollTo(0, 0);
     };
 
-    window.resetUserPassword = async (email) => {
-        const newPass = prompt(`Digite a nova senha para o usuário:`);
-        if (newPass) {
-            try {
-                await db.collection("users").doc(email).update({ password: newPass });
-                alert(`Senha alterada com sucesso!`);
-                addNotification(`Senha resetada pelo administrador.`);
-            } catch (e) {
-                console.error(e);
-                alert("Erro ao alterar senha.");
-            }
-        }
-    };
+    // Localiza o perfil (id no banco) a partir do e-mail exibido nas telas.
+    const findUserByEmail = (email) =>
+        (JSON.parse(localStorage.getItem('moura_leite_all_users')) || []).find(u => u.email === email);
 
     window.toggleUserStatus = async (email) => {
-        const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-        const user = allUsers.find(u => u.email === email);
-        if (user) {
-            try {
-                await db.collection("users").doc(email).update({ disabled: !user.disabled });
-            } catch (e) {
-                console.error(e);
-                alert("Erro ao alterar status.");
-            }
-        }
+        const user = findUserByEmail(email);
+        if (!user) return;
+        const res = await ML.rpc('admin_set_disabled', { p_profile_id: user.id, p_disabled: !user.disabled });
+        if (!res.ok) return rpcFail(res, 'Erro ao alterar status.');
+        await ML.refresh();
     };
 
-    window.reconcileAllUsersPoints = async () => {
-        if (!confirm("⚠️ ATENÇÃO: Esta ferramenta irá ler o histórico de todos os usuários e recalcular os ML Coins totais com base nas missões concluídas. Isso irá sobrescrever os valores atuais no Firebase. Deseja continuar?")) return;
-        
-        const btn = event.target.closest('button');
-        const originalText = btn.innerHTML;
-        btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processando...';
-
-        try {
-            const usersSnap = await db.collection("users").get();
-            const pointValues = {
-                'Check-in Diário': 1,
-                'Almoço Moura Leite': 5,
-                'Reunião de Integração': 8,
-                'Embaixador Digital': 15,
-                'Engajamento Viva Engage': 12,
-                'Dinâmica de Jogos': 20
-            };
-
-            let fixedCount = 0;
-
-            for (const doc of usersSnap.docs) {
-                const user = doc.data();
-                const history = user.history || [];
-                let calculatedPoints = 0;
-
-                history.forEach(tx => {
-                    // Only count successful/valid transactions
-                    if (tx.status === 'Concluído' || tx.status === 'Validando' || tx.status === 'Ativo') {
-                        // 1. Try to parse points from the new format: "item (+X pts)" or "item (-X pts)"
-                        const earnedMatch = tx.item.match(/\(\+(\d+)\s+(?:pts|ML Coins|Moura Coins)\)/);
-                        const spentMatch = tx.item.match(/\(\-(\d+)\s+(?:pts|ML Coins|Moura Coins)\)/);
-
-                        if (earnedMatch) {
-                            calculatedPoints += parseInt(earnedMatch[1]);
-                        } else if (spentMatch) {
-                            calculatedPoints -= parseInt(spentMatch[1]);
-                        } else {
-                            // 2. Legacy format - guess based on mission name
-                            for (const [name, val] of Object.entries(pointValues)) {
-                                if (tx.item.includes(name)) {
-                                    calculatedPoints += val;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                });
-
-                // Update server if different
-                if (calculatedPoints !== (user.points || 0)) {
-                    await db.collection("users").doc(user.email).update({ points: calculatedPoints });
-                    fixedCount++;
-                }
-            }
-
-            alert(`✅ Sucesso! Auditoria finalizada. ${fixedCount} usuários tiveram seus ML Coins corrigidos.`);
-        } catch (error) {
-            console.error("Erro na auditoria:", error);
-            alert("Erro ao processar auditoria. Verifique o console.");
-        } finally {
-            btn.disabled = false;
-            btn.innerHTML = originalText;
-        }
+    window.toggleUserAdmin = async (email) => {
+        const user = findUserByEmail(email);
+        if (!user) return;
+        const action = user.isAdmin ? 'remover o perfil de administrador de' : 'tornar administrador';
+        if (!confirm(`Deseja ${action} ${user.username} (${email})?`)) return;
+        const res = await ML.rpc('admin_set_admin', { p_profile_id: user.id, p_is_admin: !user.isAdmin });
+        if (!res.ok) return rpcFail(res, 'Erro ao alterar perfil.');
+        await ML.refresh();
     };
 
     window.deleteUser = async (email) => {
-        if (confirm(`Tem certeza que deseja EXCLUIR permanentemente o usuário ${email}?`)) {
-            try {
-                await db.collection("users").doc(email).delete();
-                alert('Usuário excluído!');
-            } catch (e) {
-                console.error(e);
-                alert("Erro ao excluir.");
-            }
+        const user = findUserByEmail(email);
+        if (!user) return;
+        if (confirm(`Tem certeza que deseja EXCLUIR permanentemente o usuário ${email}?\n\nTodo o histórico e os ML Coins dele serão apagados. Esta ação não pode ser desfeita.`)) {
+            const res = await ML.rpc('admin_delete_user', { p_profile_id: user.id });
+            if (!res.ok) return rpcFail(res, 'Erro ao excluir.');
+            await ML.refresh();
+            alert('Usuário excluído!');
         }
     };
 
@@ -2266,19 +1867,16 @@ document.addEventListener('DOMContentLoaded', () => {
     const lastVisit = storedUser.lastVisit;
 
     if (lastVisit !== today) {
-        storedUser.streak = (storedUser.streak || 0) + 1;
-        storedUser.visitCount = (storedUser.visitCount || 0) + 1;
-        storedUser.lastVisit = today;
-        localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-        
-        // Sincroniza direto no Firestore para evitar que o onSnapshot delete a chave "lastVisit"
-        if (dbAvailable && storedUser.email) {
-            db.collection('users').doc(storedUser.email).update({
-                streak: storedUser.streak,
-                visitCount: storedUser.visitCount,
-                lastVisit: storedUser.lastVisit
-            }).catch(e => console.warn('Erro ao salvar visita no db:', e));
-        }
+        // Visita do dia registrada no servidor (idempotente no mesmo dia).
+        ML.rpc('register_visit').then(res => {
+            if (res && res.ok) {
+                storedUser.streak = res.streak;
+                storedUser.visitCount = res.visit_count;
+                storedUser.lastVisit = today;
+                localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
+                if (typeof updateUIWithUser === 'function') updateUIWithUser();
+            }
+        });
     }
 
     // Rank Definitions — Níveis baseados em UTILIZAÇÃO de pontos (gastos na loja/boost)
@@ -2292,19 +1890,8 @@ document.addEventListener('DOMContentLoaded', () => {
     ];
 
     // ── Calcula total de pontos GASTOS pelo usuário (loja + boost) ────────────
-    const getUserSpentPoints = () => {
-        const history = storedUser.history || [];
-        let spent = 0;
-        history.forEach(tx => {
-            // Ignora transações recusadas/canceladas
-            if (tx.status === 'Recusado' || tx.status === 'Cancelado') return;
-            const spentMatch = (tx.item || '').match(/\(-(\d+)\s*(?:pts|ML Coins|Moura Coins)\)/);
-            if (spentMatch) {
-                spent += parseInt(spentMatch[1]);
-            }
-        });
-        return spent;
-    };
+    // O total gasto (base do nível) é mantido pelo servidor.
+    const getUserSpentPoints = () => parseInt(storedUser.coinsSpent) || 0;
 
     // ── Multiplicador Base e Boost de Pontos ────────────────────────────────────
     const _baseMultiplier = () => {
@@ -2323,91 +1910,14 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // Update UI with User Data
-    // ── Level-up announcement dedup guard ────────────────────────────────────
-    // Tracks which rank has already been announced to the social wall in this
-    // browser session. Because updateUIWithUser() is called from many places
-    // (Firebase onSnapshot, prize redemption, page init, etc.) it can be
-    // invoked several times in rapid succession after a level-up event.
-    // Without this guard, the race condition between two onSnapshot deliveries
-    // (the optimistic "local" write + the server confirmation) would make
-    // logSocialActivity fire twice, creating a duplicate mural entry.
-    let _levelUpAnnouncedFor = storedUser.rank || null;
-
-    // ── Backfill guard: tracks which ranks have already been checked/backfilled
-    // in this browser session to avoid repeated Firestore queries.
-    const _backfillCheckedRanks = new Set();
-
+    // A subida de nível e a publicação no Mural de Conquistas são feitas
+    // pelo servidor (função apply_spend) no momento do resgate/boost.
     const updateUIWithUser = () => {
         // Find Current Rank based on SPENT points (utilização)
         const spentPts = getUserSpentPoints();
         const currentRankObj = ranks.find((r, i) => spentPts <= r.next) || ranks[ranks.length-1];
         const nextRankObj = ranks[ranks.indexOf(currentRankObj) + 1] || currentRankObj;
-        
-        // ── Level-up detection ───────────────────────────────────────────────────
-        // We compare the NEW calculated rank against the PREVIOUSLY STORED rank
-        // (persisted in localStorage). Since Firebase sync no longer overwrites the
-        // 'rank' field (fixed earlier), storedUser.rank from localStorage is always
-        // the last value computed by THIS function — never a stale server value.
-        //
-        // This means the detection works correctly even across page reloads:
-        //   - Session 1: user spends coins → rank updated to 'Bronze' → saved to localStorage
-        //   - Session 2: page loads → previousRank = 'Bronze' (from localStorage) → no false event
-        //   - Session 2: user spends more → rank becomes 'Prata' → event fires ✅
-        const previousRank = storedUser.rank || null;
         storedUser.rank = currentRankObj.name;
-
-        // Persist the newly calculated rank to localStorage IMMEDIATELY so that:
-        // a) The next page load correctly reads it as previousRank
-        // b) Any subsequent sync that saves storedUser also includes the fresh rank
-        try {
-            localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-        } catch(e) {}
-
-        if (previousRank && previousRank !== currentRankObj.name) {
-            const prevIndex = ranks.findIndex(r => r.name === previousRank);
-            const currIndex = ranks.findIndex(r => r.name === currentRankObj.name);
-            if (currIndex > prevIndex) {
-                // DEDUP GUARD: only announce if we haven't already announced this
-                // exact rank level in this browser session. This prevents duplicate
-                // mural posts when multiple onSnapshot events fire back-to-back.
-                if (_levelUpAnnouncedFor !== currentRankObj.name) {
-                    _levelUpAnnouncedFor = currentRankObj.name;
-                    _backfillCheckedRanks.add(currentRankObj.name); // mark as handled
-                    logSocialActivity(`atingiu o nível ${currentRankObj.name}! 🚀`, currentRankObj.icon);
-                }
-            }
-        }
-
-        // ── Backfill: ensure the social_feed entry exists for the current rank ──
-        // This catches cases where the user leveled up in a previous session but
-        // the social_feed write failed silently (e.g., due to the old composite
-        // index bug). Without this, those users would NEVER appear on the mural
-        // because previousRank already equals currentRankObj.name on subsequent loads.
-        if (dbAvailable && currentRankObj.name !== 'Iniciante' && !_backfillCheckedRanks.has(currentRankObj.name)) {
-            _backfillCheckedRanks.add(currentRankObj.name);
-            const expectedAction = `atingiu o nível ${currentRankObj.name}! 🚀`;
-            // Fire-and-forget async check
-            (async () => {
-                try {
-                    const snap = await db.collection('social_feed')
-                        .where('user', '==', storedUser.username)
-                        .get();
-                    const alreadyExists = snap.docs.some(d => d.data().action === expectedAction);
-                    if (!alreadyExists) {
-                        console.log(`[Backfill] Criando entrada no mural para "${storedUser.username}" → "${expectedAction}"`);
-                        _levelUpAnnouncedFor = currentRankObj.name;
-                        await db.collection('social_feed').add({
-                            user: storedUser.username,
-                            action: expectedAction,
-                            icon: currentRankObj.icon || 'fa-star',
-                            timestamp: firebase.firestore.FieldValue.serverTimestamp()
-                        });
-                    }
-                } catch (backfillErr) {
-                    console.warn('[Backfill] Erro ao verificar/criar entrada no mural:', backfillErr);
-                }
-            })();
-        }
 
         // Update Sidebar
         const sidebarName = document.querySelector('.user-info .name');
@@ -2562,9 +2072,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Get all users from global list
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         
-        // Filter out admin and sort by points
+        // Filter out admins/inactive and sort by points
         const sortedUsers = allUsers
-            .filter(u => u.email !== 'admin@mouraleite.com.br')
+            .filter(u => !u.disabled)
             .sort((a, b) => b.points - a.points);
 
         if (sortedUsers.length === 0) {
@@ -2608,8 +2118,7 @@ document.addEventListener('DOMContentLoaded', () => {
         logoutBtn.addEventListener('click', (e) => {
             e.preventDefault();
             if (confirm('Deseja realmente sair?')) {
-                localStorage.removeItem('moura_leite_user');
-                window.location.href = 'login.html';
+                ML.signOut();
             }
         });
     }
@@ -2651,46 +2160,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const dept = document.getElementById('edit-user-dept').value;
             const diretoria = document.getElementById('edit-user-dir').value;
 
-            let updates = { username, points, dept, diretoria };
-            
             try {
-                // Fetch current user data to check for point changes
-                const userDoc = await db.collection("users").doc(email).get();
-                const userData = userDoc.data() || {};
-                const oldPoints = parseInt(userData.points) || 0;
+                const target = findUserByEmail(email);
+                if (!target) return alert('Usuário não encontrado.');
 
-                // Log transaction if points were adjusted
-                if (points !== oldPoints) {
-                    const diff = points - oldPoints;
-                    const serverTimestamp = getServerTime();
-                    const tx = {
-                        user: username,
-                        item: `Ajuste Administrativo (${diff >= 0 ? '+' : ''}${diff} ML Coins)`,
-                        date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-                        time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                        status: 'Concluído',
-                        serverTime: serverTimestamp
-                    };
-                    if (!updates.history) updates.history = userData.history || [];
-                    updates.history.unshift(tx);
-                }
-
-                await db.collection("users").doc(email).update(updates);
-                console.log(`Usuário ${email} atualizado com sucesso no Firestore.`);
-                
-                // Update local session if editing self
-                if (email === storedUser.email) {
-                    userPoints = points; 
-                    Object.assign(storedUser, updates);
-                    localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-                    updatePointsDisplay();
-                    updateUIWithUser();
-                }
-
-                // Force update UI
-                if (typeof renderAdminUsers === 'function') renderAdminUsers();
-                if (typeof updateRanking === 'function') updateRanking();
-                if (typeof renderHistory === 'function') renderHistory();
+                // Mudança de saldo vira "Ajuste Administrativo" no extrato (feito no servidor).
+                const res = await ML.rpc('admin_update_user', {
+                    p_profile_id: target.id, p_username: username, p_dept: dept,
+                    p_diretoria: diretoria, p_points: points
+                });
+                if (!res.ok) return rpcFail(res, 'Erro ao salvar alterações.');
+                await ML.refresh();
 
                 alert('Usuário atualizado com sucesso!');
                 modalEditUser.classList.add('hidden');
@@ -2786,110 +2266,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (userPoints >= price) {
             const confirmPurchase = confirm(`Deseja trocar ${price} ML Coins por 1x ${itemName}?`);
             if (confirmPurchase) {
-                const now = new Date(getServerTime());
-                userPoints -= price;
-                updatePointsDisplay();
-
-                const newTransaction = {
-                    user: storedUser.username,
-                    item: `${itemName} (-${price} ML Coins)`,
-                    date: now.toLocaleDateString('pt-BR'),
-                    time: now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                    status: 'Concluído',
-                    serverTime: getServerTime()
-                };
-
-                if (!storedUser.history) storedUser.history = [];
-                storedUser.history.unshift(newTransaction);
-
-                // Global history is obsolete, removed to save quota
-
-                storedUser.points = userPoints;
-                try {
-                    localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-                } catch(e) {}
-
-                const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-                const userIndex = allUsers.findIndex(u => u.email === storedUser.email);
-                if (userIndex !== -1) {
-                    allUsers[userIndex].points = userPoints;
-                    allUsers[userIndex].history = storedUser.history;
-                    try {
-                        localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-                    } catch(e) {}
-                }
-
-                // Decrement prize stock and set cooldown if prizeId is provided
-                if (prizeId) {
-                    storedUser['lastBoughtPrize_' + prizeId] = getServerTime();
-
-                    // 1. Use getPrizeData() as single source of truth (returns sharedPrizeCache if Firestore is available,
-                    //    otherwise falls back to localStorage). This prevents the bug where a prize added via the admin
-                    //    panel is in Firestore/sharedPrizeCache but NOT in localStorage, causing pIdx === -1 and silently
-                    //    skipping the stock decrement.
-                    const allPrizes = getPrizeData();
-                    const prize = allPrizes.find(p => p.id === prizeId);
-                    if (prize) {
-                        const currentQty = (prize.quantity === undefined || prize.quantity === null) ? -1 : parseInt(prize.quantity);
-                        if (currentQty > 0) {
-                            const newQty = currentQty - 1;
-
-                            // Update in-memory sharedPrizeCache immediately (optimistic UI)
-                            const cIdx = sharedPrizeCache.findIndex(p => p.id === prizeId);
-                            if (cIdx !== -1) sharedPrizeCache[cIdx].quantity = newQty;
-
-                            // Also update localStorage to keep it in sync
-                            try {
-                                const localPrizes = JSON.parse(localStorage.getItem('moura_leite_prizes')) || [];
-                                const lIdx = localPrizes.findIndex(p => p.id === prizeId);
-                                if (lIdx !== -1) {
-                                    localPrizes[lIdx].quantity = newQty;
-                                } else {
-                                    // Prize was not in localStorage yet — add it from cache
-                                    const cacheCopy = { ...prize, quantity: newQty };
-                                    localPrizes.push(cacheCopy);
-                                }
-                                localStorage.setItem('moura_leite_prizes', JSON.stringify(localPrizes));
-                            } catch(e) { console.warn('Não foi possível atualizar localStorage de prêmios:', e); }
-
-                            // 2. Firestore: use runTransaction for atomic decrement (prevents race conditions)
-                            if (dbAvailable && prizesCollection) {
-                                const prizeDocRef = prizesCollection.doc(prizeId);
-                                db.runTransaction(async (transaction) => {
-                                    const snap = await transaction.get(prizeDocRef);
-                                    if (!snap.exists) return;
-                                    const serverQty = (snap.data().quantity === undefined || snap.data().quantity === null) ? -1 : parseInt(snap.data().quantity);
-                                    if (serverQty > 0) {
-                                        transaction.update(prizeDocRef, { quantity: serverQty - 1 });
-                                    }
-                                }).catch(e => console.warn('Erro na transação de estoque:', e));
-                            }
-                        }
-                    } else {
-                        // Prize not found in any source — still attempt atomic Firestore decrement as fallback
-                        console.warn(`[buyItem] Prêmio '${prizeId}' não encontrado no cache local. Tentando decrementar via Firestore diretamente.`);
-                        if (dbAvailable && prizesCollection) {
-                            const prizeDocRef = prizesCollection.doc(prizeId);
-                            db.runTransaction(async (transaction) => {
-                                const snap = await transaction.get(prizeDocRef);
-                                if (!snap.exists) return;
-                                const serverQty = (snap.data().quantity === undefined || snap.data().quantity === null) ? -1 : parseInt(snap.data().quantity);
-                                if (serverQty > 0) {
-                                    transaction.update(prizeDocRef, { quantity: serverQty - 1 });
-                                }
-                            }).catch(e => console.warn('Erro na transação de estoque (fallback):', e));
-                        }
-                    }
-                    renderCustomPrizes();
-                }
-
-                // Sync to Firestore
-                saveAndSync();
-
-                updateRanking();
-                updateUIWithUser();
-                addNotification(`Você resgatou: ${itemName}. Retire no RH!`);
-                alert(`Sucesso! Você adquiriu: ${itemName}. Retire seu item no RH.`);
+                // Saldo, estoque e espera são conferidos e debitados juntos no servidor.
+                (async () => {
+                    const res = await ML.rpc('redeem_prize', { p_prize_id: prizeId });
+                    if (!res.ok) return rpcFail(res, 'Não foi possível resgatar o prêmio.');
+                    await ML.refresh();
+                    addNotification(`Você resgatou: ${itemName}. Retire no RH!`);
+                    alert(`Sucesso! Você adquiriu: ${itemName}. Retire seu item no RH.`);
+                })();
             }
         } else {
             alert(`ML Coins insuficientes! Você precisa de mais ${price - userPoints} ML Coins para este item.`);
@@ -2897,7 +2281,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     // ── Boost de Pontos 2x ─────────────────────────────────────────────────────
-    // Uses Firebase server timestamp as single source of truth to prevent cheating.
+    // Limite mensal e validade são controlados pelo servidor (função buy_boost).
 
     const initBoostUI = () => {
         const btn = document.getElementById('boost-btn');
@@ -2928,70 +2312,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
-        // Validate via Firebase server timestamp (anti-cheat)
-        if (!dbAvailable) {
-            alert('É necessário conexão com o servidor para ativar o Boost. Tente novamente.');
-            return;
-        }
-
         try {
-            // ALWAYS write a fresh server timestamp first, then read it back.
-            // This prevents the "time machine" bug where a stale timestamp freezes dates.
-            await db.collection('_server_time').doc('sync').set({
-                timestamp: firebase.firestore.FieldValue.serverTimestamp()
-            });
-            const fresh = await db.collection('_server_time').doc('sync').get();
-            const serverNow = fresh.data().timestamp.toDate();
-
-            const boostMonth = (serverNow.getMonth() + 1) + '-' + serverNow.getFullYear();
-            const userDoc = await db.collection('users').doc(storedUser.email).get();
-            const userData = userDoc.data() || {};
-
-            // Check monthly limit in Firestore (not localStorage, to prevent manipulation)
-            if (userData.lastBoostMonth === boostMonth) {
-                alert('Você já usou o Boost este mês. Disponível novamente no próximo mês.');
-                const btn = document.getElementById('boost-btn');
-                if (btn) { btn.disabled = true; btn.textContent = 'Usado ✓'; }
-                return;
-            }
-
             const confirmed = confirm(`Deseja ativar o Boost 2x por ${price} ML Coins?\nSeus ML Coins em missões serão dobrados por 24 horas.`);
             if (!confirmed) return;
 
-            // Calculate boost expiry: 24h from server time
-            const boostUntilTs = serverNow.getTime() + 86400000; // +24h
-
-            userPoints -= price;
-            storedUser.points = userPoints;
-            storedUser.lastBoostMonth = boostMonth;
-            storedUser.boostActiveUntil = boostUntilTs;
-
-            const now = new Date(serverNow);
-            const transaction = {
-                user: storedUser.username,
-                item: `Boost de Pontos 2x (24h) (-${price} ML Coins)`,
-                date: now.toLocaleDateString('pt-BR'),
-                time: now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                status: 'Ativo',
-                serverTime: serverNow.getTime()
-            };
-            if (!storedUser.history) storedUser.history = [];
-            storedUser.history.unshift(transaction);
-
-            try {
-                const globalHistory = JSON.parse(localStorage.getItem('moura_leite_global_history')) || [];
-                globalHistory.unshift(transaction);
-                if (globalHistory.length > 200) globalHistory.length = 200;
-                localStorage.setItem('moura_leite_global_history', JSON.stringify(globalHistory));
-                localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-            } catch(e) {}
-
-            // Persist to Firestore (authoritative record)
-            saveAndSync();
-
-            updatePointsDisplay();
-            updateRanking();
-            updateUIWithUser();
+            // Limite mensal, saldo e validade de 24h são controlados no servidor.
+            const res = await ML.rpc('buy_boost');
+            if (!res.ok) {
+                if (res.code === 'already_used_this_month') {
+                    const btn = document.getElementById('boost-btn');
+                    if (btn) { btn.disabled = true; btn.textContent = 'Usado ✓'; }
+                }
+                return rpcFail(res, 'Erro ao ativar o Boost.');
+            }
+            await ML.refresh();
             initBoostUI();
             addNotification('🚀 Boost 2x ativado! Suas missões valem o dobro por 24h.');
             alert('🚀 Boost ativado! Suas missões valem 2x por 24 horas. Bora completar missões!');
@@ -3006,102 +2340,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
     initBoostUI();
 
-    window.rejectTransaction = async (email, originalIndex) => {
-        const reason = prompt('Deseja realmente recusar este crédito e remover os ML Coins do usuário?\n\nDigite o motivo da recusa (obrigatório):');
+    // Recusa um lançamento pelo id. O servidor desfaz o efeito no saldo,
+    // nos contadores, no estoque (prêmio) e no nível.
+    window.rejectTransaction = async (txId) => {
+        const reason = prompt('Deseja realmente recusar este lançamento e desfazer o efeito no saldo do usuário?\n\nDigite o motivo da recusa (obrigatório):');
         if (reason === null) return;
         if (!reason.trim()) {
             alert('O motivo da recusa é obrigatório.');
             return;
         }
-        
-        try {
-            const userDoc = await db.collection("users").doc(email).get();
-            if (!userDoc.exists) return alert("Usuário não encontrado no banco.");
-            
-            const userData = userDoc.data();
-            const history = userData.history || [];
-            
-            if (originalIndex < 0 || originalIndex >= history.length) {
-                return alert("Transação não encontrada no histórico do usuário.");
-            }
-            
-            const tx = history[originalIndex];
-            if (tx.status === 'Recusado') return alert("Esta transação já foi recusada.");
-            
-            // Parse points from item string
-            let pointsToDeduct = 0;
-            const earnedMatch = tx.item.match(/\(\+(\d+)\s+(?:pts|ML Coins|Moura Coins)\)/);
-            if (earnedMatch) {
-                pointsToDeduct = parseInt(earnedMatch[1]);
-            } else {
-                // Try legacy parsing
-                const pointValues = {
-                    'Check-in Diário': 1,
-                    'Almoço Moura Leite': 5,
-                    'Reunião de Integração': 8,
-                    'Embaixador Digital': 15,
-                    'Engajamento Viva Engage': 12,
-                    'Dinâmica de Jogos': 20
-                };
-                for (const [name, val] of Object.entries(pointValues)) {
-                    if (tx.item.includes(name)) {
-                        pointsToDeduct = val;
-                        break;
-                    }
-                }
-                // Custom missions legacy parsing
-                const missions = JSON.parse(localStorage.getItem('moura_leite_missions')) || [];
-                const matchedMission = missions.find(m => tx.item.includes(m.name));
-                if (matchedMission) {
-                    pointsToDeduct = matchedMission.points || 0;
-                }
-            }
-            
-            // Update transaction status
-            history[originalIndex].status = 'Recusado';
-            history[originalIndex].rejectReason = reason.trim();
-            
-            // CLEANUP: Remove base64 images from history before saving to avoid 1MB limit errors
-            const cleanedHistory = history.map(tx => {
-                const cleanedTx = { ...tx };
-                if (cleanedTx.photoData && cleanedTx.photoData.startsWith('data:image')) {
-                    cleanedTx.photoData = '[EVIDENCIA_SALVA]';
-                }
-                return cleanedTx;
-            });
-            
-            // Update points and specific mission counts if applicable
-            const newPoints = Math.max(0, (parseInt(userData.points) || 0) - pointsToDeduct);
-            let updates = {
-                history: cleanedHistory,
-                points: newPoints
-            };
 
-            // Revert achievement counters if the rejected transaction was a specific system mission
-            if (tx.item.includes('Integração entre Times') || tx.item.includes('Almoço Moura Leite')) {
-                updates.lunchCount = Math.max(0, (userData.lunchCount || 0) - 1);
-            }
-            if (tx.item.includes('Reunião de Integração')) {
-                updates.reuniaoCount = Math.max(0, (userData.reuniaoCount || 0) - 1);
-            }
-            if (tx.item.includes('Embaixador Digital')) {
-                updates.linkedInCount = Math.max(0, (userData.linkedInCount || 0) - 1);
-            }
-            if (tx.item.includes('Engajamento Viva Engage')) {
-                updates.vivaEngageCount = Math.max(0, (userData.vivaEngageCount || 0) - 1);
-            }
-            if (tx.item.includes('Dinâmica de Jogos')) {
-                updates.gamesCount = Math.max(0, (userData.gamesCount || 0) - 1);
-            }
-
-            await db.collection("users").doc(email).update(updates);
-            
-            alert(`Transação recusada e ${pointsToDeduct} ML Coins removidos com sucesso!`);
-            
-        } catch (e) {
-            console.error(e);
-            alert("Erro ao recusar transação.");
-        }
+        const res = await ML.rpc('admin_reject_transaction', { p_transaction_id: txId, p_reason: reason.trim() });
+        if (!res.ok) return rpcFail(res, 'Erro ao recusar transação.');
+        await ML.refresh();
+        const n = Math.abs(res.reverted || 0);
+        alert(res.reverted < 0
+            ? `Transação recusada e ${n} ML Coins removidos com sucesso!`
+            : `Transação recusada e ${n} ML Coins devolvidos ao usuário.`);
     };
 
     // ==========================================
@@ -3113,57 +2368,21 @@ document.addEventListener('DOMContentLoaded', () => {
     // Common mission IDs: sys_lunch, sys_reuniao, sys_jogos, sys_checkin,
     //                     sys_embaixador, sys_vivaengage, or any custom mission ID.
     window.adminResetMission = async (userEmail, missionId) => {
-        if (storedUser.email !== 'admin@mouraleite.com.br') {
+        if (!isAdmin) {
             return alert('Apenas o administrador pode executar esta ação.');
         }
         if (!userEmail || !missionId) {
             return alert('Uso: adminResetMission("email@usuario.com", "idDaMissao")');
         }
-
-        const frequencyKeyMap = {
-            sys_checkin:     ['lastCheckIn',         'lastCustomDaily_sys_checkin'],
-            sys_lunch:       ['lastLunchWeek',        'lastCustomWeekly_sys_lunch'],
-            sys_reuniao:     ['lastReuniaoWeek',      'lastCustomWeekly_sys_reuniao'],
-            sys_jogos:       ['lastGamesWeek',        'lastCustomWeekly_sys_jogos'],
-            sys_embaixador:  ['lastLinkedInMonth',    'lastCustomMonthly_sys_embaixador'],
-            sys_vivaengage:  ['lastVivaEngageMonth',  'lastCustomMonthly_sys_vivaengage'],
-        };
-
-        // Build the list of fields to clear
-        const fieldsToClear = {};
-        if (frequencyKeyMap[missionId]) {
-            frequencyKeyMap[missionId].forEach(key => { fieldsToClear[key] = null; });
-        } else {
-            // For custom missions, try all frequency variants
-            ['lastCustomDaily_', 'lastCustomWeekly_', 'lastCustomMonthly_', 'lastCustomOnce_'].forEach(prefix => {
-                fieldsToClear[prefix + missionId] = null;
-            });
-        }
+        const target = findUserByEmail(userEmail);
+        if (!target) return alert('Usuário não encontrado.');
 
         if (!confirm(`Resetar cooldown da missão "${missionId}" para ${userEmail}?`)) return;
 
         try {
-            if (dbAvailable) {
-                // Use FieldValue.delete() to fully remove the field from Firestore
-                const updates = {};
-                Object.keys(fieldsToClear).forEach(k => {
-                    updates[k] = firebase.firestore.FieldValue.delete();
-                });
-                await db.collection('users').doc(userEmail).update(updates);
-            }
-
-            // Also clear from localStorage for the currently logged-in user (if it's them)
-            const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-            const idx = allUsers.findIndex(u => u.email === userEmail);
-            if (idx !== -1) {
-                Object.keys(fieldsToClear).forEach(k => { delete allUsers[idx][k]; });
-                localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-            }
-            if (storedUser.email === userEmail) {
-                Object.keys(fieldsToClear).forEach(k => { delete storedUser[k]; });
-                localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-                renderCustomMissions();
-            }
+            const res = await ML.rpc('admin_reset_cooldown', { p_profile_id: target.id, p_mission_id: missionId });
+            if (!res.ok) return rpcFail(res, 'Erro ao resetar cooldown.');
+            await ML.refresh();
 
             alert(`✅ Cooldown da missão "${missionId}" resetado para ${userEmail}!\nO usuário já pode completá-la novamente.`);
         } catch (err) {
@@ -3190,7 +2409,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = select ? select.parentElement : null;
         if (!select || !container) return;
 
-        const isAdmin = storedUser.email === 'admin@mouraleite.com.br';
+        // isAdmin: visão atual (definida no início)
         if (!isAdmin) {
             container.classList.add('hidden');
             return;
@@ -3203,7 +2422,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         const sortedUsers = allUsers
-            .filter(u => u.email !== 'admin@mouraleite.com.br')
+            .filter(u => u.email)
             .sort((a, b) => (a.username || '').localeCompare(b.username || ''));
 
         sortedUsers.forEach(u => {
@@ -3214,10 +2433,14 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     };
 
-    // Helper: detect if a transaction is a prize redemption
-    const isPrizeRedemption = (tx) => /\(-\d+\s*(?:pts|ML Coins|Moura Coins)\)/i.test(tx.item || '');
+    // Helper: detect if a transaction is a prize redemption (or boost)
+    const isPrizeRedemption = (tx) => tx.kind
+        ? (tx.kind === 'prize' || tx.kind === 'boost')
+        : /\(-\d+\s*(?:pts|ML Coins|Moura Coins)\)/i.test(tx.item || '');
     // Helper: detect if a transaction is a mission completion
-    const isMissionEntry   = (tx) => /\(\+\d+\s*(?:pts|ML Coins|Moura Coins)\)/i.test(tx.item || '');
+    const isMissionEntry   = (tx) => tx.kind
+        ? ['mission', 'praise_sent', 'praise_received'].includes(tx.kind)
+        : /\(\+\d+\s*(?:pts|ML Coins|Moura Coins)\)/i.test(tx.item || '');
 
     // Helper: deduplicate history entries by exact match (including serverTime)
     const deduplicateHistory = (entries) => {
@@ -3241,39 +2464,16 @@ document.addEventListener('DOMContentLoaded', () => {
         
         const historyBody = document.querySelector('#historico-page .history-table tbody');
         const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-        const isAdmin = storedUser.email === 'admin@mouraleite.com.br';
+        // isAdmin: visão atual (definida no início)
         
         fullHistoryData = [];
 
         _populateHistoryUserFilter();
 
         if (isAdmin) {
-            // Admin: force fetch from server to ensure fresh data
-            if (dbAvailable) {
-                db.collection('users').get({ source: 'server' }).then(snapshot => {
-                    const allTx = [];
-                    snapshot.forEach(doc => {
-                        const u = doc.data();
-                        if (u.history && Array.isArray(u.history)) {
-                            u.history.forEach((tx, i) => {
-                                allTx.push({ ...tx, user: tx.user || u.username, email: u.email, originalIndex: i });
-                            });
-                        }
-                    });
-                    // Deduplicate and sort
-                    const deduped = deduplicateHistory(allTx);
-                    deduped.sort((a, b) => (b.serverTime || 0) - (a.serverTime || 0));
-                    fullHistoryData = deduped;
-                    _renderHistoryTable(historyBody, historyHeader, isAdmin);
-                }).catch(err => {
-                    console.warn('Erro ao buscar histórico do Firestore, usando localStorage:', err);
-                    _loadHistoryFromLocal(isAdmin);
-                    _renderHistoryTable(historyBody, historyHeader, isAdmin);
-                });
-                return; // will render async
-            } else {
-                _loadHistoryFromLocal(isAdmin);
-            }
+            // Admin: extrato de todos (carregado pelo ml-data.js e mantido
+            // atualizado em tempo real).
+            _loadHistoryFromLocal(isAdmin);
         } else {
             // Regular user: read from in-memory storedUser to avoid localStorage quota freeze bugs
             const rawHistory = storedUser.history || [];
@@ -3393,7 +2593,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${isAdmin ? `
                     <td style="text-align:center;">
                         ${(tx.status === 'Concluído' || tx.status === 'Validando') ? 
-                        `<button class="btn-buy" style="background:#d32f2f; padding:4px 8px; font-size:10px; border-radius:4px; color:#fff; border:none; cursor:pointer;" onclick="rejectTransaction('${tx.email}', ${tx.originalIndex})">Recusar</button>` 
+                        `<button class="btn-buy" style="background:#d32f2f; padding:4px 8px; font-size:10px; border-radius:4px; color:#fff; border:none; cursor:pointer;" onclick="rejectTransaction('${tx.txId}')">Recusar</button>`
                         : '<span style="color:#ccc">-</span>'}
                     </td>
                 ` : ''}
@@ -3401,7 +2601,7 @@ document.addEventListener('DOMContentLoaded', () => {
         `).join('');
 
         // Fetch thumbnails asynchronously for admin view
-        if (isAdmin && dbAvailable) {
+        if (isAdmin) {
             const thumbContainers = historyBody.querySelectorAll('.evidence-thumb-container');
             thumbContainers.forEach(async (container) => {
                 const evidenceId = container.dataset.evidenceId;
@@ -3413,10 +2613,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 
                 try {
-                    const doc = await db.collection('mission_evidence').doc(evidenceId).get();
-                    if (doc.exists && doc.data().photo) {
-                        evidencePhotoCache[evidenceId] = doc.data().photo;
-                        container.innerHTML = `<img src="${doc.data().photo}" style="width:100%; height:100%; object-fit:cover;">`;
+                    const url = await ML.evidenceUrl(evidenceId);
+                    if (url) {
+                        evidencePhotoCache[evidenceId] = url;
+                        container.innerHTML = `<img src="${url}" style="width:100%; height:100%; object-fit:cover;">`;
                     } else {
                         container.innerHTML = `<i class="fa-solid fa-image-slash" style="color:#aaa;" title="Foto indisponível"></i>`;
                     }
@@ -3482,7 +2682,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Re-render table with new filter (fullHistoryData already loaded)
             const historyBody   = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal  = storedUser.email === 'admin@mouraleite.com.br';
+            const isAdminLocal  = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
@@ -3494,7 +2694,7 @@ document.addEventListener('DOMContentLoaded', () => {
             currentHistoryPage = 1;
             const historyBody = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal = storedUser.email === 'admin@mouraleite.com.br';
+            const isAdminLocal = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
@@ -3506,172 +2706,38 @@ document.addEventListener('DOMContentLoaded', () => {
             currentHistoryPage = 1;
             const historyBody = document.querySelector('#historico-page .history-table tbody');
             const historyHeader = document.querySelector('#historico-page .history-table thead tr');
-            const isAdminLocal = storedUser.email === 'admin@mouraleite.com.br';
+            const isAdminLocal = isAdmin;
             _renderHistoryTable(historyBody, historyHeader, isAdminLocal);
         });
     }
 
-    // Admin Tool: Clean duplicate history entries in Firestore for all users
-    window.cleanDuplicateHistory = async () => {
-        if (!dbAvailable) { alert('Firebase não disponível.'); return; }
-        const confirmed = confirm('Isso vai percorrer TODOS os usuários no Firebase e remover entradas duplicadas do histórico.\n\nDeseja continuar?');
-        if (!confirmed) return;
-
-        try {
-            const snapshot = await db.collection('users').get();
-            let totalCleaned = 0;
-            const batch = db.batch();
-
-            snapshot.forEach(doc => {
-                const u = doc.data();
-                if (!u.history || !Array.isArray(u.history)) return;
-
-                const seen = new Set();
-                const cleanHistory = u.history.filter(tx => {
-                    // Same key as renderHistory deduplication (including serverTime)
-                    const key = `${tx.serverTime || ''}_${tx.item || ''}_${tx.user || ''}_${tx.date || ''}_${tx.time || ''}`;
-                    if (seen.has(key)) { totalCleaned++; return false; }
-                    seen.add(key);
-                    // Also strip any leftover base64 photos
-                    if (tx.photo && typeof tx.photo === 'string' && tx.photo.length > 500) {
-                        tx.photo = '[EVIDENCIA_SALVA]';
-                        tx.hasPhoto = true;
-                    }
-                    return true;
-                });
-
-                if (cleanHistory.length !== u.history.length) {
-                    batch.update(doc.ref, { history: cleanHistory });
-                }
-            });
-
-            await batch.commit();
-            alert(`✅ Limpeza concluída!\n${totalCleaned} entradas duplicadas foram removidas do Firestore.\n\nRecarregue a página para ver o histórico atualizado.`);
-        } catch (err) {
-            console.error('Erro ao limpar duplicatas:', err);
-            alert('Erro ao limpar duplicatas. Veja o console para detalhes.');
-        }
+    // Admin Tool: com o extrato em tabela própria no banco não há mais
+    // entradas duplicadas a limpar (o lançamento é único por id).
+    window.cleanDuplicateHistory = () => {
+        alert('Esta ferramenta não é mais necessária: o extrato agora fica em uma tabela própria no banco e não gera entradas duplicadas.');
     };
 
-    // Admin Tool: Fix missing 'email' field inside Firestore user documents.
-    // Root cause: documents saved without the 'email' field can't be matched by
-    // the onSnapshot find(u => u.email === storedUser.email), breaking point sync.
-    window.fixMissingEmailFields = async () => {
-        if (!dbAvailable) { alert('Firebase não disponível.'); return; }
-        const confirmed = confirm('Esta ferramenta vai varrer todos os usuários no Firebase e adicionar o campo "email" nos documentos onde ele está faltando.\n\nIsso corrige a dessincronização de pontos causada por esse campo ausente.\n\nDeseja continuar?');
-        if (!confirmed) return;
-
+    // Admin Tool: confere o saldo gravado de cada colaborador com a soma do
+    // extrato (feito no servidor) e, se o admin confirmar, corrige.
+    window.reconcileAllUsersPoints = async () => {
         try {
-            const snapshot = await db.collection('users').get();
-            const batch = db.batch();
-            let fixedCount = 0;
-
-            snapshot.forEach(doc => {
-                const data = doc.data();
-                if (!data.email) {
-                    // The document ID is the user's email — write it back into the document
-                    batch.update(doc.ref, { email: doc.id });
-                    fixedCount++;
-                    console.log(`🔧 Corrigindo campo email ausente para: ${doc.id}`);
-                }
-            });
-
-            if (fixedCount === 0) {
-                alert('✅ Nenhum documento com campo email ausente foi encontrado. Tudo está correto!');
+            const { data: diffs, error } = await window.sb.rpc('admin_recalculate_balances', { p_apply: false });
+            if (error) throw error;
+            if (!diffs || diffs.length === 0) {
+                alert('✅ Nenhuma divergência: o saldo de todos os colaboradores confere com o extrato.');
                 return;
             }
+            const preview = diffs.slice(0, 15).map(d =>
+                `• ${d.username || d.email}: saldo ${d.stored_points} → extrato ${d.ledger_points}` +
+                (d.stored_spent !== d.ledger_spent ? ` (gasto ${d.stored_spent} → ${d.ledger_spent})` : '')
+            ).join('\n');
+            const more = diffs.length > 15 ? `\n... e mais ${diffs.length - 15}.` : '';
+            if (!confirm(`Foram encontradas ${diffs.length} divergência(s) entre o saldo e o extrato:\n\n${preview}${more}\n\nDeseja gravar os valores do extrato nesses perfis?`)) return;
 
-            await batch.commit();
-            alert(`✅ Correção concluída!\n${fixedCount} documento(s) tiveram o campo "email" adicionado.\n\nRecarregue a página para ver as atualizações.`);
-        } catch (err) {
-            console.error('Erro ao corrigir campos email:', err);
-            alert('Erro ao corrigir campos email. Veja o console para detalhes.');
-        }
-    };
-
-    // Admin Tool: Reconcile points for all users based on their history
-    window.reconcileAllUsersPoints = async () => {
-        if (!dbAvailable) { alert('Firebase não disponível.'); return; }
-        const confirmed = confirm('Isso vai recalcular e corrigir os ML Coins de TODOS os colaboradores com base no histórico de transações.\n\nDeseja continuar?');
-        if (!confirmed) return;
-
-        // Known points for old entries that didn't have (+X pts) in the string
-        const KNOWN_MISSION_POINTS = {
-            'Check-in Diário': 1,
-            'Integração entre Times': 5,
-            'Café de Integração': 5,
-            'Almoço Moura Leite': 5,
-            'Reunião de Integração': 8,
-            'Embaixador Digital': 15,
-            'Engajamento Viva Engage': 12,
-            'Dinâmica de Jogos': 20
-        };
-        const KNOWN_ITEMS = {
-            'Caneca': -450,
-            'Caderno': -300,
-            'Garrafa': -650,
-            'Boné': -300,
-            'Óculos de Sol': -450,
-            'Boost de Pontos 2x': -50
-        };
-
-        try {
-            // Fetch custom mission points first
-            const missionsSnap = await db.collection("custom_missions").get();
-            const customMissionPoints = {};
-            missionsSnap.forEach(doc => {
-                const m = doc.data();
-                customMissionPoints[m.name] = m.points;
-            });
-
-            const snapshot = await db.collection('users').get();
-            const batch = db.batch();
-            let usersUpdated = 0;
-
-            snapshot.forEach(doc => {
-                const u = doc.data();
-                if (u.email === 'admin@mouraleite.com.br') return;
-                if (!u.history || !Array.isArray(u.history)) return;
-
-                // Sum points from history
-                let calculatedPoints = 0;
-                u.history.forEach(tx => {
-                    if (tx.status === 'Recusado' || tx.status === 'Cancelado') return;
-                    
-                    const itemText = tx.item || '';
-                    const match = itemText.match(/\(([+-]?\d+)\s*(?:pts?|ML Coins|Moura Coins)\)/i);
-                    
-                    if (match) {
-                        calculatedPoints += parseInt(match[1]);
-                    } else {
-                        // Fallback for old history formats
-                        if (itemText.startsWith('Missão:')) {
-                            const missionPart = itemText.replace('Missão: ', '').trim();
-                            let found = false;
-                            for (const [name, pts] of Object.entries(KNOWN_MISSION_POINTS)) {
-                                if (missionPart.includes(name)) { calculatedPoints += pts; found = true; break; }
-                            }
-                            if (!found) {
-                                for (const [name, pts] of Object.entries(customMissionPoints)) {
-                                    if (missionPart.includes(name)) { calculatedPoints += parseInt(pts); break; }
-                                }
-                            }
-                        } else {
-                            for (const [name, pts] of Object.entries(KNOWN_ITEMS)) {
-                                if (itemText.includes(name)) { calculatedPoints += pts; break; }
-                            }
-                        }
-                    }
-                });
-
-                if (calculatedPoints !== (u.points || 0)) {
-                    batch.update(doc.ref, { points: Math.max(0, calculatedPoints) });
-                    usersUpdated++;
-                }
-            });
-
-            await batch.commit();
-            alert(`✅ Recálculo concluído!\n${usersUpdated} colaboradores tiveram os ML Coins corrigidos.\n\nRecarregue a página para ver as atualizações.`);
+            const applied = await window.sb.rpc('admin_recalculate_balances', { p_apply: true });
+            if (applied.error) throw applied.error;
+            await ML.refresh();
+            alert(`✅ Recálculo concluído!\n${diffs.length} colaborador(es) tiveram os ML Coins corrigidos.`);
         } catch (err) {
             console.error('Erro ao recalcular pontos:', err);
             alert('Erro ao recalcular ML Coins. Veja o console para detalhes.');
@@ -3685,7 +2751,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         const sortedUsers = allUsers
-            .filter(u => u.email !== 'admin@mouraleite.com.br')
+            .filter(u => !u.disabled)
             .sort((a, b) => b.points - a.points);
 
         fullRankingBody.innerHTML = sortedUsers.map((user, index) => {
@@ -3784,132 +2850,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
     renderNotifications();
 
-    // ── Anti-fraud: Per-user duplicate photo detection ─────────────────────
-    // Computes a SHA-256 hash of the compressed image data so we can detect
-    // if the SAME user tries to re-upload a photo they already submitted.
-    // Different users CAN submit the same photo (group photos).
-    const computeImageHash = async (dataUrl) => {
+    // Conclui uma missão no servidor (pontos, multiplicador, cooldown e
+    // contadores são calculados lá) e atualiza a tela com os dados novos.
+    // Retorna o resultado da função ou null em caso de falha (já avisada).
+    const runMission = async (missionId, extra = {}) => {
+        const res = await ML.rpc('complete_mission', {
+            p_mission_id: missionId,
+            p_evidence_id: extra.evidenceId || null,
+            p_link: extra.link || null,
+            p_praised_id: extra.praisedId || null
+        });
+        if (!res.ok) {
+            if (res.code === 'already_completed') await ML.refresh();
+            rpcFail(res, 'Não foi possível registrar a missão. Tente novamente.');
+            return null;
+        }
+        await ML.refresh();
+        return res;
+    };
+
+    // Agora só guarda o estado local (notificações); os dados ficam no servidor.
+    const saveAndSync = () => {
         try {
-            const encoder = new TextEncoder();
-            const data = encoder.encode(dataUrl);
-            const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-            const hashArray = Array.from(new Uint8Array(hashBuffer));
-            return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+            localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
         } catch (e) {
-            console.warn('Erro ao calcular hash da imagem (fallback):', e);
-            let hash = 0;
-            for (let i = 0; i < Math.min(dataUrl.length, 50000); i++) {
-                const char = dataUrl.charCodeAt(i);
-                hash = ((hash << 5) - hash) + char;
-                hash |= 0;
-            }
-            return 'fb_' + Math.abs(hash).toString(36);
-        }
-    };
-
-    const checkDuplicatePhoto = async (photoHash) => {
-        if (!dbAvailable || !photoHash) return false;
-        try {
-            const snapshot = await db.collection('mission_evidence')
-                .where('userEmail', '==', storedUser.email)
-                .where('photoHash', '==', photoHash)
-                .limit(1)
-                .get();
-            return !snapshot.empty;
-        } catch (e) {
-            console.warn('Erro ao verificar foto duplicada (permitindo envio):', e);
-            return false;
-        }
-    };
-
-    // Save evidence (photo/link) to separate Firestore collection to avoid 1MB doc limit
-    const saveEvidence = async (evidenceData) => {
-        if (!dbAvailable) return null;
-
-        const MAX_RETRIES = 3;
-        const RETRY_DELAY_MS = 2000;
-        const evidenceId = Date.now().toString() + '_' + Math.random().toString(36).substr(2, 6);
-        const payload = {
-            id: evidenceId,
-            userEmail: storedUser.email,
-            userName: storedUser.username,
-            photo: evidenceData.photo || null,
-            photoHash: evidenceData.photoHash || null,
-            link: evidenceData.link || null,
-            missionName: evidenceData.missionName || '',
-            createdAt: new Date().toISOString(),
-            serverTime: firebase.firestore.FieldValue.serverTimestamp()
-        };
-
-        for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-            try {
-                await db.collection('mission_evidence').doc(evidenceId).set(payload);
-                console.log(`Evidência salva (tentativa ${attempt}):`, evidenceId);
-                return evidenceId;
-            } catch (e) {
-                console.warn(`Tentativa ${attempt}/${MAX_RETRIES} de salvar evidência falhou:`, e.message);
-                if (attempt < MAX_RETRIES) {
-                    await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
-                } else {
-                    console.error('Erro crítico: todas as tentativas de salvar evidência falharam.', e);
-                }
-            }
-        }
-        return null;
-    };
-
-    const saveAndSync = async () => {
-        try {
-            // Ensure points are synced as numbers
-            storedUser.points = parseInt(userPoints) || 0;
-            
-            try {
-                localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-            } catch(e) {
-                console.warn("Could not save moura_leite_user locally (quota):", e);
-            }
-            
-            // Update global list locally for immediate feedback
-            try {
-                const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-                const userIndex = allUsers.findIndex(u => u.email === storedUser.email);
-                if (userIndex !== -1) {
-                    allUsers[userIndex].points = userPoints;
-                    allUsers[userIndex].history = storedUser.history;
-                    localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-                }
-            } catch(e) {
-                console.warn("Could not save moura_leite_all_users locally (quota):", e);
-            }
-            
-            // Sync to Firestore if available
-            if (dbAvailable && storedUser.email) {
-                // CRITICAL FIX: Strip base64 photo data from history before sending to Firestore
-                // Firestore has a 1MB document limit. Base64 photos can be 1-5MB each.
-                // Without this, all writes fail silently after 1-2 photo uploads.
-                const cleanUser = JSON.parse(JSON.stringify(storedUser));
-                // SYNC FIX: Always ensure the 'email' field is present in the Firestore document.
-                // Without it, the onSnapshot find(u => u.email === storedUser.email) will never
-                // match this user, breaking real-time point synchronization entirely.
-                cleanUser.email = storedUser.email;
-                if (cleanUser.history && Array.isArray(cleanUser.history)) {
-                    cleanUser.history = cleanUser.history.map(tx => {
-                        const cleanTx = { ...tx };
-                        if (cleanTx.photo && cleanTx.photo.startsWith('data:')) {
-                            cleanTx.hasPhoto = true;
-                            delete cleanTx.photo; // Remove base64 data
-                        }
-                        return cleanTx;
-                    });
-                }
-                // Also strip notifications to reduce document size
-                delete cleanUser.notifications;
-                
-                await db.collection('users').doc(storedUser.email).set(cleanUser, { merge: true });
-                console.log('Sincronização com Firestore concluída.');
-            }
-        } catch (error) {
-            console.error('Erro em saveAndSync:', error);
+            console.warn('Não foi possível salvar o usuário no localStorage:', e);
         }
     };
 
@@ -3927,41 +2892,16 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     checkinBtns.forEach(btn => {
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', async () => {
             if (storedUser.lastCheckIn !== todayStr) {
-                const multiplier = getCurrentMultiplier();
-                const earned = Math.floor(1 * multiplier);
-                userPoints += earned;
-                storedUser.points = userPoints;
-                storedUser.lastCheckIn = todayStr;
-                // Keep custom mission key in sync
-                storedUser['lastCustomDaily_sys_checkin'] = todayStr;
-                
-                // Add transaction to history
-                const serverTimestamp = getServerTime();
-                const transaction = {
-                    user: storedUser.username,
-                    item: `Missão: Check-in Diário (+${earned} ML Coins)`,
-                    date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-                    time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                    status: 'Concluído',
-                    serverTime: serverTimestamp
-                };
-
-                if (!storedUser.history) storedUser.history = [];
-                storedUser.history.unshift(transaction);
-
-                try {
-                    const globalHistory = JSON.parse(localStorage.getItem('moura_leite_global_history')) || [];
-                    globalHistory.unshift(transaction);
-                    if (globalHistory.length > 200) globalHistory.length = 200;
-                    localStorage.setItem('moura_leite_global_history', JSON.stringify(globalHistory));
-                } catch(e) {}
-
-                saveAndSync();
-                updatePointsDisplay();
-                updateRanking();
-                updateUIWithUser();
+                checkinBtns.forEach(b => { b.disabled = true; });
+                const res = await runMission('sys_checkin');
+                if (!res) {
+                    checkinBtns.forEach(b => { b.disabled = false; });
+                    updateCheckinUI();
+                    return;
+                }
+                const earned = res.earned;
                 updateCheckinUI();
                 // IMPORTANT: Fire confetti BEFORE alert, because alert() blocks the JS thread
                 triggerCelebration();
@@ -3981,48 +2921,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 origin: { y: 0.6 },
                 colors: ['#006837', '#F1863B', '#1976d2', '#f57c00']
             });
-        }
-    };
-
-    const logSocialActivity = async (action, icon) => {
-        if (!dbAvailable) return;
-        try {
-            // ── Dedup guard (server-side) ─────────────────────────────────────────
-            // Before writing, check if this exact user+action already has an entry
-            // in the last 24 hours. This prevents duplicate mural posts when the
-            // user logs in from multiple devices/tabs or reloads the page before
-            // the rank is flushed to localStorage.
-            const DEDUP_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
-            const cutoffTime = new Date(Date.now() - DEDUP_WINDOW_MS);
-
-            const existingSnapshot = await db.collection('social_feed')
-                .where('user', '==', storedUser.username)
-                .get();
-
-            let isDuplicate = false;
-            existingSnapshot.forEach(doc => {
-                const data = doc.data();
-                if (data.action === action) {
-                    const ts = data.timestamp ? (data.timestamp.toDate ? data.timestamp.toDate().getTime() : new Date(data.timestamp).getTime()) : 0;
-                    if (ts >= cutoffTime.getTime()) {
-                        isDuplicate = true;
-                    }
-                }
-            });
-
-            if (isDuplicate) {
-                console.log(`[SocialFeed] Entrada duplicada bloqueada para "${storedUser.username}" → "${action}"`);
-                return; // already recorded within the last 24h, skip
-            }
-
-            db.collection('social_feed').add({
-                user: storedUser.username,
-                action: action,
-                icon: icon || 'fa-star',
-                timestamp: firebase.firestore.FieldValue.serverTimestamp()
-            });
-        } catch (e) {
-            console.error('Erro no social feed:', e);
         }
     };
 
@@ -4128,60 +3026,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    const completeMissionSimple = (missionId, missionName, missionPoints, lastKey, dateKey) => {
-        const multiplier = getCurrentMultiplier();
-        const earned = Math.floor(missionPoints * multiplier);
-        const serverTimestamp = getServerTime();
-        
-        userPoints += earned;
-        storedUser.points = userPoints;
-        storedUser[lastKey] = dateKey;
-        
-        // Ensure system keys are updated if mission is a system mission
-        if (missionId === 'sys_checkin') storedUser.lastCheckIn = todayStr;
-        if (missionId === 'sys_lunch') {
-            storedUser.lastLunchWeek = currentWeek;
-            storedUser.lunchCount = (storedUser.lunchCount || 0) + 1;
-        }
-        if (missionId === 'sys_reuniao') {
-            storedUser.lastReuniaoWeek = currentWeek;
-            storedUser.reuniaoCount = (storedUser.reuniaoCount || 0) + 1;
-        }
-        if (missionId === 'sys_embaixador') {
-            storedUser.lastLinkedInMonth = currentMonth;
-            storedUser.linkedInCount = (storedUser.linkedInCount || 0) + 1;
-        }
-        if (missionId === 'sys_vivaengage') {
-            storedUser.lastVivaEngageMonth = currentMonth;
-            storedUser.vivaEngageCount = (storedUser.vivaEngageCount || 0) + 1;
-        }
-        if (missionId === 'sys_jogos') {
-            storedUser.lastGamesWeek = currentWeek;
-            storedUser.gamesCount = (storedUser.gamesCount || 0) + 1;
-        }
-        
-        const transaction = {
-            user: storedUser.username,
-            item: `Missão: ${missionName} (+${earned} ML Coins)`,
-            date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-            time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-            status: 'Concluído',
-            serverTime: serverTimestamp
-        };
-
-        if (!storedUser.history) storedUser.history = [];
-        storedUser.history.unshift(transaction);
-        
-        // Global Sync is obsolete, handled by Firestore
-        saveAndSync();
-        
-        // Log successful mission
-        logMissionAttempt(storedUser.email, missionId, missionName, true, serverTimestamp);
-        
-        updatePointsDisplay();
-        updateRanking();
-        updateUIWithUser();
-        renderCustomMissions();
+    const completeMissionSimple = async (missionId, missionName, missionPoints, lastKey, dateKey) => {
+        const res = await runMission(missionId);
+        if (!res) return;
+        const earned = res.earned;
         // IMPORTANT: Fire confetti BEFORE alert, because alert() blocks the JS thread
         triggerCelebration();
         addNotification(`${missionName} concluída! +${earned} ML Coins.`);
@@ -4191,92 +3039,23 @@ document.addEventListener('DOMContentLoaded', () => {
     };
 
     const completeMissionWithPhoto = async (missionId, missionName, missionPoints, photoData, lastKey, dateKey) => {
-        const multiplier = getCurrentMultiplier();
-        const earned = Math.floor(missionPoints * multiplier);
-        const serverTimestamp = getServerTime();
-
-        // Anti-fraud: compute hash and check for duplicate photos (per-user only)
-        let photoHash = null;
         try {
-            photoHash = await computeImageHash(photoData);
-            const isDuplicate = await checkDuplicatePhoto(photoHash);
-            if (isDuplicate) {
-                alert('⚠️ Esta foto já foi enviada anteriormente por você em outra missão.\n\nPor favor, tire uma nova foto para comprovar esta missão.');
+            // 1) Envia a foto ao Storage e registra a evidência (o servidor
+            //    bloqueia reenvio da mesma foto pelo mesmo colaborador).
+            const ev = await ML.uploadEvidence(photoData, missionId);
+            if (!ev.ok) {
+                if (ev.code === 'duplicate_photo') {
+                    alert('⚠️ Esta foto já foi enviada anteriormente por você em outra missão.\n\nPor favor, tire uma nova foto para comprovar esta missão.');
+                } else {
+                    rpcFail(ev, 'Não foi possível enviar a foto. Tente novamente.');
+                }
                 return;
             }
-        } catch (hashErr) {
-            console.warn('Verificação anti-fraude falhou, prosseguindo com o envio:', hashErr);
-        }
 
-        try {
-            userPoints += earned;
-            storedUser.points = userPoints;
-            storedUser[lastKey] = dateKey;
-            storedUser.lastMissionTime = serverTimestamp;
-
-            // Ensure system keys are updated if mission is a system mission
-            if (missionId === 'sys_lunch') {
-                storedUser.lastLunchWeek = currentWeek;
-                storedUser.lunchCount = (storedUser.lunchCount || 0) + 1;
-            }
-            if (missionId === 'sys_reuniao') {
-                storedUser.lastReuniaoWeek = currentWeek;
-                storedUser.reuniaoCount = (storedUser.reuniaoCount || 0) + 1;
-            }
-            if (missionId === 'sys_jogos') {
-                storedUser.lastGamesWeek = currentWeek;
-                storedUser.gamesCount = (storedUser.gamesCount || 0) + 1;
-            }
-
-            // Save photo evidence to separate Firestore collection (avoids 1MB doc limit)
-            const evidenceId = await saveEvidence({ photo: photoData, missionName: missionName, photoHash: photoHash });
-
-            const transaction = {
-                user: storedUser.username,
-                item: `Missão: ${missionName} (+${earned} ML Coins)`,
-                date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-                time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                status: 'Validando',
-                photo: '[EVIDENCIA_SALVA]',
-                evidenceId: evidenceId || null,
-                hasPhoto: true,
-                serverTime: serverTimestamp
-            };
-
-            if (!storedUser.history) storedUser.history = [];
-            storedUser.history.unshift(transaction);
-
-            // CRITICAL: Clean any legacy base64 photos from history before saving to localStorage.
-            // Old entries (before the fix) may still contain raw base64 strings, causing a silent
-            // QuotaExceededError that aborts the entire function: no points, no history, no alert.
-            storedUser.history = storedUser.history.map(tx => {
-                if (tx.photo && typeof tx.photo === 'string' && tx.photo.startsWith('data:')) {
-                    return { ...tx, photo: '[EVIDENCIA_SALVA]', hasPhoto: true };
-                }
-                return tx;
-            });
-
-            try {
-                const globalHistory = JSON.parse(localStorage.getItem('moura_leite_global_history')) || [];
-                globalHistory.unshift(transaction);
-                if (globalHistory.length > 200) globalHistory.length = 200;
-                localStorage.setItem('moura_leite_global_history', JSON.stringify(globalHistory));
-                localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-            } catch (storageErr) {
-                // localStorage quota exceeded — not fatal. Firestore sync below will persist data.
-                console.warn('localStorage cheio, usando apenas Firestore:', storageErr);
-            }
-
-            // Always sync to Firestore regardless of localStorage outcome
-            saveAndSync();
-
-            // Log successful mission
-            logMissionAttempt(storedUser.email, missionId, missionName, true, serverTimestamp);
-
-            updatePointsDisplay();
-            updateRanking();
-            updateUIWithUser();
-            renderCustomMissions();
+            // 2) Conclui a missão com a evidência.
+            const res = await runMission(missionId, { evidenceId: ev.evidence_id });
+            if (!res) return;
+            const earned = res.earned;
 
             // Fire confetti BEFORE alert (alert blocks the JS render thread)
             triggerCelebration();
@@ -4286,77 +3065,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }, 300);
 
         } catch (fatalErr) {
-            // Rollback points to prevent phantom points with no matching history entry
-            userPoints -= earned;
-            storedUser.points = userPoints;
-            storedUser[lastKey] = null;
             console.error('ERRO CRÍTICO em completeMissionWithPhoto:', fatalErr);
             alert('Ocorreu um erro ao registrar sua missão. Tente novamente. Se o problema persistir, avise o administrador.');
         }
     };
 
-    const completeMissionWithLink = (missionId, missionName, missionPoints, link, lastKey, dateKey) => {
-        const multiplier = getCurrentMultiplier();
-        const earned = Math.floor(missionPoints * multiplier);
-        const serverTimestamp = getServerTime();
-        
-        userPoints += earned;
-        storedUser.points = userPoints;
-        storedUser[lastKey] = dateKey;
-        storedUser.lastMissionTime = serverTimestamp;
-
-        // Ensure system keys are updated if mission is a system mission
-        if (missionId === 'sys_embaixador') {
-            storedUser.lastLinkedInMonth = currentMonth;
-            storedUser.linkedInCount = (storedUser.linkedInCount || 0) + 1;
-        }
-        if (missionId === 'sys_vivaengage') {
-            storedUser.lastVivaEngageMonth = currentMonth;
-            storedUser.vivaEngageCount = (storedUser.vivaEngageCount || 0) + 1;
-        }
-        
-        const transaction = {
-            user: storedUser.username,
-            item: `Missão: ${missionName} (+${earned} ML Coins)`,
-            date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-            time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-            status: 'Validando',
-            link: link,
-            serverTime: serverTimestamp
-        };
-
-        if (!storedUser.history) storedUser.history = [];
-        storedUser.history.unshift(transaction);
-        
-        // Global Sync
-        try {
-            const globalHistory = JSON.parse(localStorage.getItem('moura_leite_global_history')) || [];
-            globalHistory.unshift(transaction);
-            if (globalHistory.length > 200) globalHistory.length = 200;
-            localStorage.setItem('moura_leite_global_history', JSON.stringify(globalHistory));
-            
-            localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-        } catch(e) {}
-        saveAndSync();
-        
-        // Sync with global list (redundant if saveAndSync works but kept for safety)
-        const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
-        const userIndex = allUsers.findIndex(u => u.email === storedUser.email);
-        if (userIndex !== -1) {
-            allUsers[userIndex].points = userPoints;
-            allUsers[userIndex].history = storedUser.history;
-            try {
-                localStorage.setItem('moura_leite_all_users', JSON.stringify(allUsers));
-            } catch(e) {}
-        }
-        
-        // Log successful mission
-        logMissionAttempt(storedUser.email, missionId, missionName, true, serverTimestamp);
-        
-        updatePointsDisplay();
-        updateRanking();
-        updateUIWithUser();
-        renderCustomMissions();
+    const completeMissionWithLink = async (missionId, missionName, missionPoints, link, lastKey, dateKey) => {
+        const res = await runMission(missionId, { link: link.trim() });
+        if (!res) return;
+        const earned = res.earned;
         // IMPORTANT: Fire confetti BEFORE alert, because alert() blocks the JS thread
         triggerCelebration();
         addNotification(`${missionName} enviada para validação! +${earned} ML Coins.`);
@@ -4391,12 +3108,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let finalSrc = photoData;
 
-        // Fetch from Firestore if evidenceId is present
-        if (evidenceId && dbAvailable) {
+        // Busca a foto no Storage (link temporário assinado) se houver evidenceId
+        if (evidenceId) {
             try {
-                const doc = await db.collection('mission_evidence').doc(evidenceId).get();
-                if (doc.exists && doc.data().photo) {
-                    finalSrc = doc.data().photo;
+                const url = await ML.evidenceUrl(evidenceId);
+                if (url) {
+                    finalSrc = url;
                 } else {
                     tip.textContent = 'Erro: Foto não encontrada no servidor.';
                     return;
@@ -4463,9 +3180,9 @@ document.addEventListener('DOMContentLoaded', () => {
     updateUIWithUser();
 
     // ── Mural de Conquistas — Real-time Social Feed ────────────────────────────
-    // Reads from Firestore 'social_feed' collection and renders live in the dashboard.
-    // Level-up events get special gold highlight and rank badge styling.
-    if (dbAvailable) {
+    // Lê a tabela social_feed do Supabase (escrita só pelo servidor) e atualiza
+    // em tempo real. Level-up events get special gold highlight and rank badge styling.
+    {
         const rankColors = {
             'Bronze':   { bg: '#cd7f32', light: '#fdf3e7', icon: 'fa-medal' },
             'Prata':    { bg: '#9e9e9e', light: '#f5f5f5', icon: 'fa-award' },
@@ -4545,87 +3262,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }).join('');
         };
 
-        // Fetch last 50 docs so client-side level-up filter has enough material
-        db.collection('social_feed')
-            .orderBy('timestamp', 'desc')
-            .limit(200)
-            .onSnapshot(snapshot => {
-                const docs = [];
-                snapshot.forEach(doc => docs.push(doc));
-                _renderSocialFeed(docs);
-            }, err => {
-                console.warn('Erro ao carregar Mural de Conquistas:', err);
-            });
-
-        // ── Global Backfill: ensure ALL users who leveled up have mural entries ──
-        // This runs once per page load. It reads ALL users from Firestore, calculates
-        // each user's rank from their spent points, and creates missing social_feed
-        // entries. This fixes the gap where level-ups were detected but the write to
-        // social_feed failed silently (due to the old composite index bug).
-        (async () => {
-            try {
-                // 1. Read ALL existing social_feed entries to know what already exists
-                const feedSnap = await db.collection('social_feed').get();
-                const existingEntries = new Set();
-                feedSnap.forEach(doc => {
-                    const data = doc.data();
-                    if ((data.action || '').includes('atingiu o nível')) {
-                        existingEntries.add(`${data.user}|${data.action}`);
-                    }
-                });
-
-                // 2. Read ALL users and calculate their ranks from spent points
-                const usersSnap = await db.collection('users').get();
-                const entriesToCreate = [];
-
-                usersSnap.forEach(doc => {
-                    const userData = doc.data();
-                    if (!userData.username || userData.disabled) return;
-                    if (userData.email === 'admin@mouraleite.com.br') return;
-
-                    // Calculate spent points from history (same logic as getUserSpentPoints)
-                    const history = userData.history || [];
-                    let spent = 0;
-                    history.forEach(tx => {
-                        if (tx.status === 'Recusado' || tx.status === 'Cancelado') return;
-                        const spentMatch = (tx.item || '').match(/\(-(\d+)\s*(?:pts|ML Coins|Moura Coins)\)/);
-                        if (spentMatch) {
-                            spent += parseInt(spentMatch[1]);
-                        }
-                    });
-
-                    // Determine rank
-                    const userRankObj = ranks.find(r => spent <= r.next) || ranks[ranks.length - 1];
-                    if (userRankObj.name === 'Iniciante') return; // no mural entry needed
-
-                    const action = `atingiu o nível ${userRankObj.name}! 🚀`;
-                    const key = `${userData.username}|${action}`;
-
-                    if (!existingEntries.has(key)) {
-                        entriesToCreate.push({
-                            user: userData.username,
-                            action: action,
-                            icon: userRankObj.icon || 'fa-star',
-                            timestamp: firebase.firestore.FieldValue.serverTimestamp()
-                        });
-                        existingEntries.add(key); // prevent duplicates within same batch
-                    }
-                });
-
-                // 3. Create missing entries
-                if (entriesToCreate.length > 0) {
-                    console.log(`[Mural Backfill] Criando ${entriesToCreate.length} entrada(s) faltante(s)...`);
-                    for (const entry of entriesToCreate) {
-                        await db.collection('social_feed').add(entry);
-                        console.log(`[Mural Backfill] ✅ ${entry.user} → ${entry.action}`);
-                    }
-                } else {
-                    console.log('[Mural Backfill] Todas as entradas do mural estão atualizadas.');
-                }
-            } catch (backfillErr) {
-                console.warn('[Mural Backfill] Erro ao verificar entradas faltantes:', backfillErr);
-            }
-        })();
+        // Últimas 200 entradas; recarrega a cada nova entrada (tempo real).
+        ML.onFeed(_renderSocialFeed);
     }
 
     // Add keyframe for feed items if not already present
@@ -4654,13 +3292,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const allUsers = JSON.parse(localStorage.getItem('moura_leite_all_users')) || [];
         
         const sortedUsers = allUsers
-            .filter(u => u.email !== 'admin@mouraleite.com.br' && u.email !== storedUser.email && !u.disabled)
+            .filter(u => u.email !== storedUser.email && !u.disabled)
             .sort((a, b) => (a.username || '').localeCompare(b.username || ''));
             
         userSelect.innerHTML = '<option value="" disabled selected>Selecione o colega...</option>';
         sortedUsers.forEach(u => {
             const opt = document.createElement('option');
-            opt.value = u.email;
+            opt.value = u.id;
             opt.textContent = `${u.username || 'Sem Nome'} (${u.email})`;
             opt.dataset.username = u.username;
             userSelect.appendChild(opt);
@@ -4680,11 +3318,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const lastKey = document.getElementById('praise-last-key').value;
             const dateKey = document.getElementById('praise-date-key').value;
             const userSelect = document.getElementById('praise-user-select');
-            const praisedEmail = userSelect.value;
-            const praisedName = userSelect.options[userSelect.selectedIndex]?.dataset.username || praisedEmail;
+            const praisedId = userSelect.value;
+            const praisedName = userSelect.options[userSelect.selectedIndex]?.dataset.username || 'o colega';
             const link = document.getElementById('praise-link-input').value.trim();
-            
-            if (!praisedEmail || !link) {
+
+            if (!praisedId || !link) {
                 alert("Preencha todos os campos.");
                 return;
             }
@@ -4694,7 +3332,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             
-            completeMissionWithPraise(missionId, missionName, missionPoints, praisedEmail, praisedName, link, lastKey, dateKey);
+            completeMissionWithPraise(missionId, missionName, missionPoints, praisedId, praisedName, link, lastKey, dateKey);
             document.getElementById('praise-modal').classList.add('hidden');
         });
     }
@@ -4702,82 +3340,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const closePraiseModalBtn = document.getElementById('close-praise-modal');
     if (closePraiseModalBtn) closePraiseModalBtn.addEventListener('click', () => document.getElementById('praise-modal').classList.add('hidden'));
 
-    const completeMissionWithPraise = async (missionId, missionName, missionPoints, praisedEmail, praisedName, link, lastKey, dateKey) => {
-        const serverTimestamp = getServerTime();
-        
-        // Quem envia não ganha os pontos, mas registra no histórico
-        storedUser[lastKey] = dateKey;
-        storedUser.lastMissionTime = serverTimestamp;
-        
-        const transaction = {
-            user: storedUser.username,
-            item: `Elogio enviado para: ${praisedName} (Missão: ${missionName}) (+0 ML Coins)`,
-            date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-            time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-            status: 'Concluído',
-            link: link,
-            praisedUser: praisedEmail,
-            serverTime: serverTimestamp
-        };
-        
-        if (!storedUser.history) storedUser.history = [];
-        storedUser.history.unshift(transaction);
-        
-        try {
-            const globalHistory = JSON.parse(localStorage.getItem('moura_leite_global_history')) || [];
-            globalHistory.unshift(transaction);
-            if (globalHistory.length > 200) globalHistory.length = 200;
-            localStorage.setItem('moura_leite_global_history', JSON.stringify(globalHistory));
-            localStorage.setItem('moura_leite_user', JSON.stringify(storedUser));
-        } catch(e) {}
-        
-        saveAndSync();
-        logMissionAttempt(storedUser.email, missionId, missionName, true, serverTimestamp);
-        
-        // Dá os pontos para quem recebeu o elogio diretamente no Firebase
-        if (dbAvailable) {
-            try {
-                const praisedRef = db.collection('users').doc(praisedEmail);
-                const praisedDoc = await praisedRef.get();
-                if (praisedDoc.exists) {
-                    const data = praisedDoc.data();
-                    const newPoints = (data.points || 0) + missionPoints;
-                    
-                    const praiseTransaction = {
-                        user: data.username || praisedEmail,
-                        item: `Elogio recebido de: ${storedUser.username} (Missão: ${missionName}) (+${missionPoints} ML Coins)`,
-                        date: new Date(serverTimestamp).toLocaleDateString('pt-BR'),
-                        time: new Date(serverTimestamp).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-                        status: 'Concluído',
-                        link: link,
-                        fromUser: storedUser.email,
-                        serverTime: serverTimestamp
-                    };
-                    
-                    const newHistory = [praiseTransaction, ...(data.history || [])];
-                    await praisedRef.update({
-                        points: newPoints,
-                        history: newHistory
-                    });
-                }
-            } catch(e) {
-                console.error("Erro ao dar pontos ao elogiado:", e);
-            }
-        }
-        
-        updateUIWithUser();
-        renderCustomMissions();
+    // Quem envia não ganha pontos; o colega elogiado recebe os pontos da
+    // missão. As duas partes são gravadas juntas no servidor.
+    const completeMissionWithPraise = async (missionId, missionName, missionPoints, praisedId, praisedName, link, lastKey, dateKey) => {
+        const res = await runMission(missionId, { praisedId, link });
+        if (!res) return;
         triggerCelebration();
         alert(`Elogio enviado com sucesso! ${praisedName} recebeu ${missionPoints} ML Coins!`);
     };
 
     startCountdown();
-    
+
     // Custom Missions & Prizes Initialization
-    seedDefaultMissions();
-    seedDefaultPrizes();
-    subscribeSharedMissions();
+    renderCustomMissions();
+    renderCustomPrizes();
     registerMissionFormListener();
-    subscribeSharedPrizes();
     registerPrizeFormListener();
 });
