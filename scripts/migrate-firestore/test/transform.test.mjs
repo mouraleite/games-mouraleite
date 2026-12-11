@@ -56,7 +56,19 @@ check('legacy sem base64', out.transactions.every((t) => !JSON.stringify(t.legac
 const sum = (txs) => txs.filter((t) => !['Recusado', 'Cancelado'].includes(t.status)).reduce((s, t) => s + t.amount, 0);
 check('saldo da Ana mantido (30) com ajuste', ana.points === 30 && sum(anaTx) === 30 && r.balanceAdjustments.some((a) => a.email === ana.email && a.ajuste === 694), j(r.balanceAdjustments));
 check('saldo do Bruno fecha sem ajuste', bruno.points === 30 && sum(brunoTx) === 30 && !r.balanceAdjustments.some((a) => a.email === bruno.email));
-check('gasto e nível (650+50 -> Bronze)', ana.coins_spent === 700 && ana.rank_name === 'Bronze', `${ana.coins_spent} ${ana.rank_name}`);
+// Regra do site antigo: todo negativo não recusado conta (prêmio 650 + boost 50 + ajuste admin 5).
+check('gasto e nível (650+50+5 -> Bronze)', ana.coins_spent === 705 && ana.rank_name === 'Bronze', `${ana.coins_spent} ${ana.rank_name}`);
+{
+  // Ajuste de saldo da migração negativo NÃO conta como gasto.
+  const o = transform({ users: [{ __id: 'dora@mouraleite.com.br', username: 'Dora', points: 0,
+    history: [{ item: 'Missão: Check-in Diário (+50 ML Coins)', status: 'Concluído', serverTime: Date.parse('2026-12-01T12:00:00Z') }] }] }, { now: NOW });
+  const dora = o.profiles[0];
+  check('ajuste da migração negativo não vira gasto', dora && dora.coins_spent === 0 && o.report.balanceAdjustments[0]?.ajuste === -50, j([dora?.coins_spent, o.report.balanceAdjustments]));
+  // E-mail externo só entra se autorizado.
+  const ext = { users: [{ __id: 'fulana@gmail.com', username: 'Fulana', points: 3, history: [] }] };
+  check('externo ignorado sem autorização', transform(ext, { now: NOW }).profiles.length === 0);
+  check('externo importado com EXTERNAL_EMAILS', transform(ext, { now: NOW, externalEmails: ['Fulana@Gmail.com'] }).profiles[0]?.points === 3);
+}
 check('recusado não conta no gasto', bruno.coins_spent === 0);
 check('contadores: maior valor', ana.lunch_count === 2 && ana.reuniao_count === 1 && bruno.games_count === 1, j([ana.lunch_count, ana.reuniao_count, bruno.games_count]));
 check('boost ativo mantido', ana.boost_active_until === '2026-12-11T10:00:00.000Z');
@@ -155,7 +167,7 @@ if (pg) {
   if (!err) {
     const rows = await q(`select p.email, p.points, p.coins_spent,
         coalesce(sum(t.amount) filter (where t.status not in ('Recusado','Cancelado')),0)::int as ledger,
-        coalesce(sum(-t.amount) filter (where t.status not in ('Recusado','Cancelado') and t.amount<0 and t.kind in ('prize','boost')),0)::int as spent
+        coalesce(sum(-t.amount) filter (where t.status not in ('Recusado','Cancelado') and t.amount<0 and not coalesce((t.legacy->>'migration_adjustment')::boolean,false)),0)::int as spent
       from profiles p left join transactions t on t.user_id=p.id group by p.id`);
     check('saldo = soma do extrato (todos)', rows.every((x) => x.points === x.ledger && x.coins_spent === x.spent), j(rows));
 

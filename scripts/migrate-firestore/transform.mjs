@@ -132,6 +132,10 @@ export function transform(raw, opts = {}) {
   const now = opts.now ? new Date(opts.now) : new Date();
   const ranks = opts.ranks || DEFAULT_RANKS;
   const adminEmails = new Set((opts.adminEmails || []).map(norm));
+  // E-mails de fora do domínio autorizados nominalmente (ex.: colaborador sem
+  // e-mail corporativo). Vêm da variável EXTERNAL_EMAILS, nunca do código.
+  const externalEmails = new Set((opts.externalEmails || []).map(norm));
+  const allowedEmail = (e) => EMAIL_RE.test(e) || externalEmails.has(e);
   const report = {
     generated_at: now.toISOString(),
     counts: {},
@@ -242,7 +246,7 @@ export function transform(raw, opts = {}) {
 
   for (const u of raw.users || []) {
     const email = norm(u.email || u.__id);
-    if (!EMAIL_RE.test(email)) { report.skippedUsers.push({ email, motivo: 'e-mail fora de @mouraleite.com.br' }); continue; }
+    if (!allowedEmail(email)) { report.skippedUsers.push({ email, motivo: 'e-mail fora de @mouraleite.com.br' }); continue; }
     if (seenEmails.has(email)) { report.skippedUsers.push({ email, motivo: 'documento duplicado (mesmo e-mail)' }); continue; }
     seenEmails.add(email);
     const username = String(u.username || '').trim() || email.split('@')[0];
@@ -335,7 +339,7 @@ export function transform(raw, opts = {}) {
         user_email: email, kind, mission_id: missionId, prize_id: prizeId,
         description, amount, status, period_key: null, cooldown_reset: false,
         evidence_legacy_id: evidenceLegacy, link: tx.link || null,
-        counterpart_email: counterpart && EMAIL_RE.test(counterpart) ? counterpart : null,
+        counterpart_email: counterpart && allowedEmail(counterpart) ? counterpart : null,
         reject_reason: tx.rejectReason || null, legacy, created_at: created.toISOString(),
       });
     });
@@ -409,8 +413,10 @@ export function transform(raw, opts = {}) {
       report.balanceAdjustments.push({ email, username, saldo_firestore: stored, soma_extrato: ledger, ajuste: stored - ledger });
     }
 
-    // --- gasto e nível (só prêmio e boost, como no servidor)
-    const spendTx = counted.filter((t) => t.amount < 0 && (t.kind === 'prize' || t.kind === 'boost'))
+    // --- gasto e nível: como no site antigo, todo lançamento negativo não
+    //     recusado conta como gasto (prêmio, boost, ajuste administrativo...).
+    //     Só o ajuste de saldo criado pela própria migração fica de fora.
+    const spendTx = counted.filter((t) => t.amount < 0 && !t.legacy?.migration_adjustment)
       .sort((a, b) => a.created_at.localeCompare(b.created_at));
     const coinsSpent = spendTx.reduce((s, t) => s - t.amount, 0);
     const rank = rankFor(coinsSpent);

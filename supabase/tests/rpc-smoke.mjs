@@ -120,7 +120,23 @@ const rec = await q(`select * from admin_recalculate_balances(false)`);
 check('conciliação acusa o crédito manual de 1000', rec.some(x => x.email === 'alice@mouraleite.com.br'), JSON.stringify(rec));
 r = (await rpc(`select admin_reset_cooldown('${aliceP}','sys_checkin') r`)).r; check('reset cooldown', r.ok && r.reset === 1, JSON.stringify(r));
 r = (await rpc(`select admin_update_user('${bobP}','Bob B','RH','Adm', 100) r`)).r; check('ajuste admin', r.ok && r.delta === 83, JSON.stringify(r));
+// Regra antiga do nível (migração 008): ajuste negativo conta como gasto e a recusa devolve.
+const spent0 = await one(`select coins_spent from profiles where id='${bobP}'`);
+r = (await rpc(`select admin_update_user('${bobP}','Bob B','RH','Adm', 60) r`)).r;
+check('ajuste negativo conta no gasto', r.ok && r.delta === -40 && (await one(`select coins_spent from profiles where id='${bobP}'`)) === spent0 + 40, JSON.stringify(r));
+const txNeg = await one(`select id from transactions where user_id='${bobP}' and kind='admin_adjust' and amount=-40`);
+r = (await rpc(`select admin_reject_transaction('${txNeg}', 'teste') r`)).r;
+check('recusa do ajuste negativo devolve o gasto', r.ok && (await one(`select coins_spent from profiles where id='${bobP}'`)) === spent0, JSON.stringify(r));
+check('conciliação usa a regra antiga', (await q(`select * from admin_recalculate_balances(false)`)).every(x => x.stored_spent === x.ledger_spent), JSON.stringify(await q(`select * from admin_recalculate_balances(false)`)));
 r = (await rpc(`select admin_set_disabled('${bobP}', true) r`)).r; check('desativar', r.ok, JSON.stringify(r));
+// E-mail externo autorizado (migração 008).
+await asUser(null);
+await q(`insert into private.allowed_external_emails(email) values ('Fulana@Gmail.com')`);
+const [fulana] = await q(`insert into auth.users(email) values ('fulana@gmail.com') returning id`);
+check('auth: externo autorizado entra', !!(await one(`select count(*)::int from profiles where auth_user_id='${fulana.id}'`)));
+err = null; try { await q(`insert into auth.users(email) values ('outro@gmail.com')`); } catch (e) { err = e.message; }
+check('auth: externo não autorizado continua barrado', !!err, 'passou');
+await asUser(carol.id);
 await asUser(alice.id);
 r = (await rpc(`select complete_mission('sys_checkin') r`)).r; check('check-in após reset', r.ok, JSON.stringify(r));
 await asUser(bob.id);

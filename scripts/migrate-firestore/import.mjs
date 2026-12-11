@@ -7,6 +7,7 @@
 //   $env:SUPABASE_URL = "https://ogahgstcjtpselzginmr.supabase.co"
 //   $env:SUPABASE_SERVICE_ROLE_KEY = "<chave service_role>"   (nunca no Git)
 //   $env:ADMIN_EMAILS = "pessoa1@mouraleite.com.br,pessoa2@mouraleite.com.br"
+//   $env:EXTERNAL_EMAILS = "pessoa@gmail.com"   (opcional: e-mails de fora do domínio autorizados)
 //   node import.mjs --apply
 //
 // Opções: --data <pasta> (padrão ./data)  --report <pasta> (padrão ./report)
@@ -26,6 +27,7 @@ const APPLY = args.includes('--apply');
 const dataDir = path.resolve(opt('--data', 'data'));
 const reportDir = path.resolve(opt('--report', 'report'));
 const adminEmails = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const externalEmails = (process.env.EXTERNAL_EMAILS || '').split(',').map((s) => s.trim()).filter(Boolean);
 
 const readCollection = async (name) => {
   const f = path.join(dataDir, `${name}.json`);
@@ -51,7 +53,7 @@ if (APPLY) {
   ranks = data;
 }
 
-const out = transform(raw, { adminEmails, ranks });
+const out = transform(raw, { adminEmails, externalEmails, ranks });
 
 // ----- Relatório ----------------------------------------------------------------
 await mkdir(reportDir, { recursive: true });
@@ -178,12 +180,12 @@ step('Conferência');
 const sums = new Map();
 const importedSet = new Set(importedIds);
 for (let from = 0; ; from += 1000) {
-  const rows = must(await sb.from('transactions').select('user_id, amount, kind, status').order('id').range(from, from + 999), 'ler extrato');
+  const rows = must(await sb.from('transactions').select('user_id, amount, kind, status, legacy').order('id').range(from, from + 999), 'ler extrato');
   for (const t of rows) {
     if (['Recusado', 'Cancelado'].includes(t.status)) continue;
     const s = sums.get(t.user_id) || { pts: 0, spent: 0 };
     s.pts += t.amount;
-    if (t.amount < 0 && (t.kind === 'prize' || t.kind === 'boost')) s.spent -= t.amount;
+    if (t.amount < 0 && !t.legacy?.migration_adjustment) s.spent -= t.amount;
     sums.set(t.user_id, s);
   }
   if (rows.length < 1000) break;
