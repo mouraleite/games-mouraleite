@@ -166,15 +166,28 @@
   // ---------------------------------------------------------------------------
   const must = ({ data, error }) => { if (error) throw error; return data; };
 
-  const fetchAll = async (buildQuery, pageSize = 1000) => {
-    const rows = [];
-    for (let from = 0; ; from += pageSize) {
-      const page = must(await buildQuery().range(from, from + pageSize - 1));
-      rows.push(...page);
-      if (page.length < pageSize) break;
+  // Lê todas as linhas de uma tabela. O servidor devolve no máximo 1000 por
+  // consulta: a primeira página traz o total e as demais saem em paralelo.
+  // `modify` aplica filtros e ordenação (sempre terminar com uma coluna única,
+  // para as páginas não repetirem nem pularem linhas).
+  const PAGE_SIZE = 1000;
+  const fetchAll = async (table, cols, modify = (q) => q) => {
+    const first = await modify(sb.from(table).select(cols, { count: 'exact' })).range(0, PAGE_SIZE - 1);
+    const rows = must(first) || [];
+    const total = first.count ?? rows.length;
+    if (rows.length < PAGE_SIZE || total <= PAGE_SIZE) return rows;
+    const pages = [];
+    for (let from = PAGE_SIZE; from < total; from += PAGE_SIZE) {
+      pages.push(modify(sb.from(table).select(cols)).range(from, from + PAGE_SIZE - 1).then(must));
     }
+    (await Promise.all(pages)).forEach((p) => rows.push(...p));
     return rows;
   };
+
+  // Só as colunas que a tela usa (a coluna `legacy`, com o histórico bruto da
+  // migração, é mais da metade do volume e não é lida no navegador).
+  const TX_COLS = 'id,user_id,kind,mission_id,prize_id,description,amount,status,'
+    + 'period_key,cooldown_reset,evidence_id,link,counterpart_id,reject_reason,created_at';
 
   let me = null; // linha de profiles do usuário logado
 
@@ -189,28 +202,30 @@
     if (!profile.profile_completed) throw Object.assign(new Error('Cadastro incompleto'), { code: 'incomplete' });
     me = profile;
 
-    const [missions, prizes] = await Promise.all([
-      fetchAll(() => sb.from('missions').select('*').order('created_at')),
-      fetchAll(() => sb.from('prizes').select('*').order('sort_order')),
-    ]);
-    const missionsById = Object.fromEntries(missions.map((m) => [m.id, m]));
+    const byNewest = (q) => q.order('created_at', { ascending: false }).order('id');
+    const missionsP = fetchAll('missions', '*', (q) => q.order('created_at').order('id'));
+    const prizesP = fetchAll('prizes', '*', (q) => q.order('sort_order').order('id'));
 
     let profiles;
     let txByUser = {};
+    let missions;
+    let prizes;
     if (profile.is_admin) {
       // Admin: todos os perfis e todo o extrato (RLS libera só para admin).
-      const [ps, txs] = await Promise.all([
-        fetchAll(() => sb.from('profiles').select('*').order('username')),
-        fetchAll(() => sb.from('transactions').select('*').order('created_at', { ascending: false })),
+      const [ms, pz, ps, txs] = await Promise.all([
+        missionsP, prizesP,
+        fetchAll('profiles', '*', (q) => q.order('username').order('id')),
+        fetchAll('transactions', TX_COLS, byNewest),
       ]);
-      profiles = ps;
+      [missions, prizes, profiles] = [ms, pz, ps];
       txs.forEach((t) => { (txByUser[t.user_id] = txByUser[t.user_id] || []).push(t); });
     } else {
-      const [ranking, myTxs] = await Promise.all([
-        must(await sb.rpc('get_ranking')),
-        fetchAll(() => sb.from('transactions').select('*').eq('user_id', profile.id)
-          .order('created_at', { ascending: false })),
+      const [ms, pz, ranking, myTxs] = await Promise.all([
+        missionsP, prizesP,
+        sb.rpc('get_ranking').then(must),
+        fetchAll('transactions', TX_COLS, (q) => byNewest(q.eq('user_id', profile.id))),
       ]);
+      [missions, prizes] = [ms, pz];
       profiles = ranking.map((r) => ({
         id: r.id, email: r.email, username: r.username, dept: r.dept, diretoria: r.diretoria,
         points: r.points, rank_name: r.rank_name, is_admin: false, disabled: false,
@@ -218,6 +233,7 @@
       if (!profiles.some((x) => x.id === profile.id)) profiles.push(profile);
       txByUser[profile.id] = myTxs;
     }
+    const missionsById = Object.fromEntries(missions.map((m) => [m.id, m]));
     const emailById = Object.fromEntries(profiles.map((x) => [x.id, x.email]));
 
     const meLegacy = profileToLegacy(profile, txByUser[profile.id], missionsById, emailById);
@@ -247,6 +263,14 @@
   const listeners = [];
   let refreshing = null;
   let refreshTimer = null;
+  let refreshWhenVisible = false;
+  const REFRESH_DELAY_MS = 1500;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && refreshWhenVisible) {
+      refreshWhenVisible = false;
+      refresh().catch(handleLoadError);
+    }
+  });
 
   const refresh = async () => {
     if (refreshing) return refreshing;
@@ -261,7 +285,12 @@
   };
   const scheduleRefresh = () => {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => refresh().catch(handleLoadError), 400);
+    // Junta várias mudanças seguidas (vários check-ins ao mesmo tempo) numa
+    // recarga só. Com a aba em segundo plano, espera ela voltar a ficar visível.
+    refreshTimer = setTimeout(() => {
+      if (document.hidden) { refreshWhenVisible = true; return; }
+      refresh().catch(handleLoadError);
+    }, REFRESH_DELAY_MS);
   };
 
   const feedListeners = [];
