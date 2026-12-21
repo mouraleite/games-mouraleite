@@ -191,48 +191,66 @@
 
   let me = null; // linha de profiles do usuário logado
 
+  // Uma chamada só. Devolve null se a função não existir no banco.
+  let snapshotUnavailable = false;
+  const loadSnapshot = async () => {
+    if (snapshotUnavailable) return null;
+    const { data, error } = await sb.rpc('load_portal');
+    if (error) {
+      if (error.code === 'PGRST202' || error.code === '42883') { snapshotUnavailable = true; return null; }
+      throw error;
+    }
+    return data || { profile: null };
+  };
+
+  // Caminho antigo, com várias consultas (reserva).
+  const loadByQueries = async (authUserId) => {
+    const profile = must(await sb.from('profiles').select('*')
+      .eq('auth_user_id', authUserId).maybeSingle());
+    if (!profile) return { profile: null };
+    const byNewest = (q) => q.order('created_at', { ascending: false }).order('id');
+    const [missions, prizes, others, transactions] = await Promise.all([
+      fetchAll('missions', '*', (q) => q.order('created_at').order('id')),
+      fetchAll('prizes', '*', (q) => q.order('sort_order').order('id')),
+      profile.is_admin
+        ? fetchAll('profiles', '*', (q) => q.order('username').order('id'))
+        : sb.rpc('get_ranking').then(must),
+      fetchAll('transactions', TX_COLS,
+        profile.is_admin ? byNewest : (q) => byNewest(q.eq('user_id', profile.id))),
+    ]);
+    return profile.is_admin
+      ? { profile, missions, prizes, profiles: others, transactions }
+      : { profile, missions, prizes, ranking: others, transactions };
+  };
+
   const load = async () => {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) throw Object.assign(new Error('Sem sessão'), { code: 'no_session' });
 
-    const profile = must(await sb.from('profiles').select('*')
-      .eq('auth_user_id', session.user.id).maybeSingle());
+    // Caminho principal: tudo numa chamada só (função load_portal, migração 009).
+    // Se a função ainda não existir no banco, cai no caminho antigo, com várias
+    // consultas.
+    const snap = (await loadSnapshot()) || (await loadByQueries(session.user.id));
+    const { profile, missions, prizes } = snap;
     if (!profile) throw Object.assign(new Error('Perfil não encontrado'), { code: 'no_profile' });
     if (profile.disabled) throw Object.assign(new Error('Conta desativada'), { code: 'disabled' });
     if (!profile.profile_completed) throw Object.assign(new Error('Cadastro incompleto'), { code: 'incomplete' });
     me = profile;
 
-    const byNewest = (q) => q.order('created_at', { ascending: false }).order('id');
-    const missionsP = fetchAll('missions', '*', (q) => q.order('created_at').order('id'));
-    const prizesP = fetchAll('prizes', '*', (q) => q.order('sort_order').order('id'));
-
     let profiles;
-    let txByUser = {};
-    let missions;
-    let prizes;
-    if (profile.is_admin) {
+    const txByUser = {};
+    if (snap.profiles) {
       // Admin: todos os perfis e todo o extrato (RLS libera só para admin).
-      const [ms, pz, ps, txs] = await Promise.all([
-        missionsP, prizesP,
-        fetchAll('profiles', '*', (q) => q.order('username').order('id')),
-        fetchAll('transactions', TX_COLS, byNewest),
-      ]);
-      [missions, prizes, profiles] = [ms, pz, ps];
-      txs.forEach((t) => { (txByUser[t.user_id] = txByUser[t.user_id] || []).push(t); });
+      profiles = snap.profiles;
     } else {
-      const [ms, pz, ranking, myTxs] = await Promise.all([
-        missionsP, prizesP,
-        sb.rpc('get_ranking').then(must),
-        fetchAll('transactions', TX_COLS, (q) => byNewest(q.eq('user_id', profile.id))),
-      ]);
-      [missions, prizes] = [ms, pz];
-      profiles = ranking.map((r) => ({
+      profiles = (snap.ranking || []).map((r) => ({
         id: r.id, email: r.email, username: r.username, dept: r.dept, diretoria: r.diretoria,
         points: r.points, rank_name: r.rank_name, is_admin: false, disabled: false,
       }));
       if (!profiles.some((x) => x.id === profile.id)) profiles.push(profile);
-      txByUser[profile.id] = myTxs;
     }
+    (snap.transactions || []).forEach((t) => { (txByUser[t.user_id] = txByUser[t.user_id] || []).push(t); });
+    txByUser[profile.id] = txByUser[profile.id] || [];
     const missionsById = Object.fromEntries(missions.map((m) => [m.id, m]));
     const emailById = Object.fromEntries(profiles.map((x) => [x.id, x.email]));
 

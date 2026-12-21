@@ -136,6 +136,33 @@ const [fulana] = await q(`insert into auth.users(email) values ('fulana@gmail.co
 check('auth: externo autorizado entra', !!(await one(`select count(*)::int from profiles where auth_user_id='${fulana.id}'`)));
 err = null; try { await q(`insert into auth.users(email) values ('outro@gmail.com')`); } catch (e) { err = e.message; }
 check('auth: externo não autorizado continua barrado', !!err, 'passou');
+// load_portal (migração 009): uma chamada com tudo, respeitando o RLS.
+await asUser(alice.id);
+let lp = await one(`select load_portal()`);
+const lpTxAlice = await one(`select count(*)::int from transactions where user_id='${aliceP}'`);
+check('load_portal comum: só o próprio perfil e extrato',
+  lp.profile.id === aliceP && lp.profiles === null && Array.isArray(lp.ranking) && lp.ranking.length > 0
+  && lp.transactions.length === lpTxAlice && lp.transactions.every(t => t.user_id === aliceP),
+  JSON.stringify({ p: lp.profile?.id, profiles: lp.profiles, tx: lp.transactions.length }));
+check('load_portal: sem a coluna legacy', lp.transactions.every(t => !('legacy' in t)));
+check('load_portal: missões e prêmios', lp.missions.length > 0 && lp.prizes.length > 0);
+await asUser(carol.id);
+lp = await one(`select load_portal()`);
+await asUser(null);
+const lpTxAll = await one(`select count(*)::int from transactions`);
+const lpProfAll = await one(`select count(*)::int from profiles`);
+await asUser(carol.id);
+check('load_portal admin: todos os perfis e extrato',
+  lp.profile.is_admin && lp.ranking === null && lp.profiles.length === lpProfAll && lp.transactions.length === lpTxAll,
+  JSON.stringify({ profiles: lp.profiles?.length, lpProfAll, tx: lp.transactions.length, lpTxAll }));
+await asUser(null);
+const [semPerfil] = await q(`insert into auth.users(email) values ('semperfil@mouraleite.com.br') returning id`);
+await q(`delete from profiles where auth_user_id='${semPerfil.id}'`);
+await asUser(semPerfil.id);
+check('load_portal sem perfil: nada', (await one(`select load_portal()`)) === null);
+await asUser(null);
+err = null; try { await db.exec(`set role anon`); await q(`select load_portal()`); } catch (e) { err = e.message; }
+check('load_portal: anon sem acesso', !!err, 'passou');
 await asUser(carol.id);
 await asUser(alice.id);
 r = (await rpc(`select complete_mission('sys_checkin') r`)).r; check('check-in após reset', r.ok, JSON.stringify(r));
